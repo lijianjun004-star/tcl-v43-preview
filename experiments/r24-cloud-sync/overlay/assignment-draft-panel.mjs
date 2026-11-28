@@ -202,7 +202,7 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
     generateButton.disabled = true;
     setCloudStatus('');
     let requested = false;
-    let repeated = {merged: 0, similar: []};
+    let repeated = {merged: 0, repeated: [], similar: []};
     try {
       const source = await readSource(setCloudStatus);
       if (!isCurrent()) return;

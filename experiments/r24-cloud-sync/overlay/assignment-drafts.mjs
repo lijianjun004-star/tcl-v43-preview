@@ -73,9 +73,10 @@ export function assignmentDraftTableText(parsed) {
   return materialText(lines.join('\n'));
 }
 
-// Draft questions whose reference answers overlap this much are the same question
-// reworded to fill the count; lower overlap is shown to the operator for review.
-const MERGE_SIMILARITY = 0.85;
+// Overlapping wording does not prove the same facts (sizes, prices or negation
+// can differ), so only identical reference answers are merged. Higher overlap is
+// named as a likely repeat and lower overlap as similar; the operator decides.
+const REPEAT_SIMILARITY = 0.85;
 const REVIEW_SIMILARITY = 0.6;
 
 function comparableText(text) {
@@ -97,13 +98,17 @@ function overlap(a, b) {
   return shared / Math.min(a.size, b.size);
 }
 
-// Keeps the first of each near-identical pair and lists similar pairs by their
-// position in the returned questions (1-based), so the operator can review them.
+// Drops a question only when its reference answer is identical to an earlier one.
+// Other overlaps are listed by position in the returned questions (1-based) so the
+// operator can keep, rewrite or delete them.
 export function reviewRepeatedDraftQuestions(rows) {
   const kept = [];
+  const repeated = [];
   const similar = [];
   let merged = 0;
   for (const row of rows) {
+    const answer = comparableText(row.answer);
+    if (kept.some(other => other.answer === answer)) { merged++; continue; }
     const grams = bigrams(row.answer);
     const question = comparableText(row.question);
     let best = -1;
@@ -112,17 +117,19 @@ export function reviewRepeatedDraftQuestions(rows) {
       const value = other.question === question ? 1 : overlap(grams, other.grams);
       if (value > score) { score = value; best = index; }
     });
-    if (score >= MERGE_SIMILARITY) { merged++; continue; }
-    if (score >= REVIEW_SIMILARITY) similar.push([best + 1, kept.length + 1]);
-    kept.push({ row, grams, question });
+    if (score >= REPEAT_SIMILARITY) repeated.push([best + 1, kept.length + 1]);
+    else if (score >= REVIEW_SIMILARITY) similar.push([best + 1, kept.length + 1]);
+    kept.push({ row, grams, question, answer });
   }
-  return { questions: kept.map(item => item.row), merged, similar };
+  return { questions: kept.map(item => item.row), merged, repeated, similar };
 }
 
-export function repeatedDraftNote({ merged, similar }) {
+export function repeatedDraftNote({ merged = 0, repeated = [], similar = [] }) {
+  const pairs = list => list.map(([a, b]) => `第 ${a} 与第 ${b} 题`).join('、');
   const parts = [];
-  if (merged) parts.push(`已合并 ${merged} 道与前面内容重复的草稿题`);
-  if (similar.length) parts.push(similar.map(([a, b]) => `第 ${a} 与第 ${b} 题`).join('、') + '内容相近，请核对是否保留');
+  if (merged) parts.push(`已合并 ${merged} 道参考话术完全相同的草稿题`);
+  if (repeated.length) parts.push(pairs(repeated) + '高度重复，请核对数字等事实后删除或改写其一');
+  if (similar.length) parts.push(pairs(similar) + '内容相近，请核对是否保留');
   return parts.length ? parts.join('；') + '。' : '';
 }
 

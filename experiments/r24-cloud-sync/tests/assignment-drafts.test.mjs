@@ -92,13 +92,28 @@ const liveDraft = [
   { question: '挂架安装还要另外收费吗？', answer: '您好！收费以订单为准。', keyPoints: ['以订单为准'] },
 ];
 
-test('near-identical draft questions merge while similar ones are flagged for review', () => {
-  const result = reviewRepeatedDraftQuestions(liveDraft);
-  assert.deepEqual(result.questions.map(row => row.question), liveDraft.slice(0, 5).map(row => row.question));
-  assert.equal(result.merged, 2);
+test('only identical answers merge; overlapping drafts stay for the operator to review', () => {
+  const exactRepeat = { question: '白天看电视选什么模式？', answer: liveDraft[2].answer, keyPoints: ['推荐标准模式'] };
+  const result = reviewRepeatedDraftQuestions([...liveDraft, exactRepeat]);
+  assert.deepEqual(result.questions, liveDraft);
+  assert.equal(result.merged, 1);
+  assert.deepEqual(result.repeated, [[1, 6], [1, 7]]);
   assert.deepEqual(result.similar, [[2, 5]]);
-  assert.equal(repeatedDraftNote(result), '已合并 2 道与前面内容重复的草稿题；第 2 与第 5 题内容相近，请核对是否保留。');
+  assert.equal(repeatedDraftNote(result), '已合并 1 道参考话术完全相同的草稿题；第 1 与第 6 题、第 1 与第 7 题高度重复，' +
+    '请核对数字等事实后删除或改写其一；第 2 与第 5 题内容相近，请核对是否保留。');
   const distinct = reviewRepeatedDraftQuestions(liveDraft.slice(2, 4));
-  assert.deepEqual(distinct, { questions: liveDraft.slice(2, 4), merged: 0, similar: [] });
+  assert.deepEqual(distinct, { questions: liveDraft.slice(2, 4), merged: 0, repeated: [], similar: [] });
   assert.equal(repeatedDraftNote(distinct), '');
+});
+
+test('drafts that differ only in a fact such as a size are both kept', () => {
+  const guidance = '，送装前请测量电梯门、楼道转角和入户门宽度并与包装尺寸对照。';
+  const sizes = [
+    { question: '75寸电视包装多宽？', answer: '75英寸包装宽度约180厘米' + guidance, keyPoints: ['约180厘米'] },
+    { question: '85寸电视包装多宽？', answer: '85英寸包装宽度约200厘米' + guidance, keyPoints: ['约200厘米'] },
+  ];
+  const result = reviewRepeatedDraftQuestions(sizes);
+  assert.deepEqual(result.questions, sizes);
+  assert.equal(result.merged, 0);
+  assert.deepEqual(result.repeated, [[1, 2]]);
 });
