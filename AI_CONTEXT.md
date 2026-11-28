@@ -1,5 +1,11 @@
 # 练播房：模型通用项目上下文
 
+## 上海评分专用角色隔离验证（2026-11-29 04:56 北京时间）
+
+在上海 SCF 的独立 `default` 命名空间创建临时事件函数。云端回读确认使用 `R24ShanghaiScoreSyncRole`，触发器为 0。仅通过管理接口同步调用一次，函数取得该角色的临时身份。CloudBase 环境令牌交换返回 HTTP 403，作业表零行读取未执行。SSM 对上海 `r24-shanghai-github-wake` 版本 `v1` 的 `GetSecretValue` 返回 `UnauthorizedOperation`，GitHub App 签名和安装身份检查未执行。未提交作业或启动评分。SCF 报告计费时长 578 毫秒。
+
+临时函数已删除并回查确认不存在。生产主函数测试前后的配置指纹相同，仍为 `Active`，使用 `TCB_QcsRole`，提交唤醒关闭。后续需核对新角色关联的 SSM 策略是否匹配凭据实际创建者和资源，并查明环境令牌交换被拒的具体原因。当前部署身份查询对应的操作审计事件时权限不足。[SSM 资源级授权](https://cloud.tencent.com/document/product/1140/40871) · [操作审计说明](https://cloud.tencent.com/document/product/629/56259)
+
 ## 上海主函数已配置凭据名称和版本，专用角色待创建（2026-11-29 03:56 北京时间）
 
 上海 `tcl-r24-sync` 的环境配置已写入并回读确认 SSM 凭据名称 `r24-shanghai-github-wake` 和版本 `v1`，原有 GitHub App、安装和仓库标识均匹配。唤醒开关仍关闭。本次仅设置引用；部署身份查询凭据元数据和版本时收到 `UnauthorizedOperation`，尚未验证运行时可读性或 GitHub 签名。
