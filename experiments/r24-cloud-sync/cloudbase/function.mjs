@@ -2,7 +2,7 @@ import cloudbase from '@cloudbase/node-sdk';
 import {createApi} from './portable/api.mjs';
 import {createAuthenticator} from './cloudbase-identity.mjs';
 import {createDatabaseAdapter} from './cloudbase-store.mjs';
-import {createRepositoryNotifier} from './repository-notifier.mjs';
+import {createScoreWakeNotifier} from './score-wake-client.mjs';
 import {createWorkerRelay} from './worker-relay.mjs';
 import {createGatewayHandler} from './gateway.mjs';
 import {readFunctionConfig} from './function-config.mjs';
@@ -31,7 +31,7 @@ function createFunction(runtimeNamespace) {
   });
   const draftGeneration = createCloudBaseDraftGeneration({client, db, prefix});
   const evaluationGeneration = createCloudBaseEvaluationGeneration({client, db, prefix});
-  const api = createApi({notifyRepositoryQueue: createRepositoryNotifier(), authenticate, authenticateEvaluation: authenticateBoundDevice, directory, store, media, draftGeneration, evaluationGeneration, allowedOrigins, basePath: ''});
+  const api = createApi({notifyRepositoryQueue: createScoreWakeNotifier(), authenticate, authenticateEvaluation: authenticateBoundDevice, directory, store, media, draftGeneration, evaluationGeneration, allowedOrigins, basePath: ''});
   const relay = createWorkerRelay({db, envId, prefix});
   return createGatewayHandler((request, context) => relay(request, req => handleDeviceRequest(req, api, context)));
 }

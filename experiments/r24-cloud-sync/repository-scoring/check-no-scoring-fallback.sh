@@ -5,7 +5,8 @@ cd "$(dirname "$0")/../../.."
 base=experiments/r24-cloud-sync
 scoring="$base/repository-scoring"
 api="$base/backend/api.mjs"
-sources=("$scoring/run.mjs" "$scoring/worker.mjs" "$scoring/queue.mjs" "$scoring/archive.mjs" "$base/backend/evaluation-schema.mjs" "$base/cloudbase/repository-notifier.mjs")
+sources=("$scoring/run.mjs" "$scoring/worker.mjs" "$scoring/queue.mjs" "$scoring/archive.mjs" "$base/backend/evaluation-schema.mjs"
+         "$base/cloudbase/repository-notifier.mjs" "$base/cloudbase/repository-wake.mjs" "$base/cloudbase/score-wake-client.mjs")
 pattern='hy3|hunyuan|混元|@cloudbase|cloudbase[/_]|ai-draft-provider|ai-gateway-client|ai_gateway|fallback|reserve_ai_draft|generateText|evaluationGeneration'
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -23,8 +24,8 @@ printf 'rg -nHi -- %s\n' "$pattern"
 scan -nHi -- "$pattern" "${sources[@]}" > "$work/runtime"
 cat "$work/runtime"
 
-# Accept only three exact lines that decode existing model/source metadata. A new
-# provider name, import or call in any other context, including a catch, fails.
+# Allow historical model metadata and the single TC3 signing import used by
+# each side of the wake call. Provider imports and calls elsewhere still fail.
 while IFS= read -r hit; do
   file=${hit%%:*}
   numbered=${hit#*:}
@@ -33,6 +34,8 @@ while IFS= read -r hit; do
     "$scoring/worker.mjs:const modelIds = new Set([model, 'gpt-4o-mini', 'gpt-4o', 'hy3', 'hy3-preview']);") ;;
     "$scoring/worker.mjs:    (['openai_gateway','cloudbase_hunyuan','openai_offline'].includes(raw.source) ? raw.source : null);") ;;
     "$scoring/archive.mjs:const originalSubmissionModels = new Set(['hy3', 'hy3-preview', ...historicalOpenAIModels, currentReviewModel]);") ;;
+    "$base/cloudbase/repository-notifier.mjs:import {sign as signCloudApi} from '@cloudbase/signature-nodejs';" | \
+    "$base/cloudbase/score-wake-client.mjs:import {sign as signCloudApi} from '@cloudbase/signature-nodejs';") ;;
     *) printf 'Unexpected scoring provider or fallback reference: %s\n' "$hit" >&2; exit 1 ;;
   esac
 done < "$work/runtime"

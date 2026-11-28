@@ -40,26 +40,29 @@
 | `TCL_R24_SYNC_AI_OPERATOR_IDS` | `*`（所有有效运营） |
 | `TCL_R24_SYNC_AI_DAILY_LIMIT` | 留空或删除（不设上限）。需要封顶时填 1–10000 的整数 |
 | `R24_REPO_WAKE_ENABLED` | `true` |
+| `R24_WAKE_CALL_PROOF` | 为这两个函数单独生成的随机调用凭据，例如 32 个随机字节的 64 位十六进制文本。通过私密配置写入主函数 |
+
+主函数继续使用 `TCB_QcsRole` 处理作业、音频和出题。应用首次保存有评分资格的交卷并确认评分状态为等待中后，通过上海 SCF 的 `Invoke` 接口异步调用 `default/tcl-r24-score-wake`。调用内容只有固定信号和调用凭据。重试已保存的交卷会直接返回原回执。
+
+## 3. 上海唤醒函数和 GitHub App
+
+1. 将 GitHub App 安装到私库 `lijianjun004-star/tcl-r24-score-archive`，授予 Actions 读写、Metadata 只读。将 App 的私钥作为多行文本存入上海 SSM 凭据 `r24-shanghai-github-wake` 的 `v1` 版本。
+2. 在本目录安装锁定依赖，然后执行 `python3 package-wake.py <新 ZIP 路径>`。将 ZIP 部署为上海 `default` 命名空间下的按需 Event 函数 `tcl-r24-score-wake`，使用 Node.js 20.19、入口 `index.main` 和 30 秒超时，触发器数量为零。
+3. 唤醒函数使用专用角色 `R24ShanghaiScoreSyncRole`。为它授予读取上述单条凭据的 `ssm:GetSecretValue` 权限。主函数身份需要能调用该唤醒函数。
+4. 按下表配置唤醒函数。调用凭据的摘要按主函数所存文本的 UTF-8 字节计算，不带换行。
+
+| 唤醒函数变量 | 值 |
+| --- | --- |
+| `R24_WAKE_CALL_PROOF_SHA256` | 调用凭据的 SHA-256 十六进制摘要 |
+| `R24_REPO_WAKE_ENABLED` | `true` |
 | `R24_REPO_WAKE_REPOSITORY` | `lijianjun004-star/tcl-r24-score-archive` |
 | `R24_REPO_WAKE_REPOSITORY_ID` | `1474053872` |
-| `R24_REPO_WAKE_APP_ID` | 第 3 步创建的 GitHub App ID |
-| `R24_REPO_WAKE_INSTALLATION_ID` | 该 App 在私库的安装 ID |
-| `R24_REPO_WAKE_APP_PRIVATE_KEY_SECRET_NAME` | 上海腾讯云凭据管理系统（SSM）中的凭据名称 `r24-shanghai-github-wake` |
-| `R24_REPO_WAKE_APP_PRIVATE_KEY_SECRET_VERSION` | 首次接线填 `v1`，与创建凭据时指定的版本号一致。若选择通过 `Stage_Current` 标签轮换，请删除本变量 |
-| `R24_REPO_WAKE_APP_PRIVATE_KEY` | 已有受保护注入通道可直接提供运行时 PEM。通过 SSM 读取时留空；同时配置两个来源会关闭唤醒 |
+| `R24_REPO_WAKE_APP_ID` | `5966109` |
+| `R24_REPO_WAKE_INSTALLATION_ID` | `186820782` |
+| `R24_REPO_WAKE_APP_PRIVATE_KEY_SECRET_NAME` | `r24-shanghai-github-wake` |
+| `R24_REPO_WAKE_APP_PRIVATE_KEY_SECRET_VERSION` | `v1` |
 
-模型通道相关变量保持现有配置。
-
-## 3. GitHub App（提交后立即唤醒评分）
-
-1. 新建一个 GitHub App：
-   - 权限只勾选 **Actions: Read and write**，Metadata 为默认只读。
-   - 不订阅任何 Webhook。
-2. 只安装到私库 `lijianjun004-star/tcl-r24-score-archive`。
-3. 若上海已开通 SSM，新建名为 `r24-shanghai-github-wake` 的自定义凭据，版本号填 `v1`，把多行 PEM 保存为文本值（API 字段 `SecretString`）。在函数配置中填同一凭据名称与版本号即可精确读取。使用当前版本标签时，先在 SSM 给目标版本关联 `Stage_Current`，再删除函数中的版本变量。[SSM 读取接口](https://console.cloud.tencent.com/api/explorer?Product=ssm&Version=2019-09-23&Action=GetSecretValue)
-4. 由上海 `tcl-r24-sync` 的专用执行角色读取凭据，只为该角色授予对这一条凭据的 `ssm:GetSecretValue` 权限，保留它运行业务所需的访问权限。部署前核对专用角色已生效。共享平台角色 `TCB_QcsRole` 应维持原有权限。私钥原文须避开普通函数配置、日志和工单。[SCF 环境变量结构](https://cloud.tencent.com/document/api/583/17244#Variable)
-
-启用后，上海函数向私库工作流 `r24-private-score-archive.yml` 发送 `submission_saved`，该信号只用于唤醒。唤醒失败时作答仍可提交。定时工作流按每 15 分钟配置，实际领取积压任务取决于 GitHub 何时启动运行以及评分作业是否执行。核对时请查看实际运行记录和评分回执。
+上线前可使用主函数的角色和 `checkScoreWakeConnection` 验证内部调用。收到 `connection_check` 后，唤醒函数确认身份并直接返回。正常交卷才发送 `submission_saved` 到私库工作流 `r24-private-score-archive.yml`。唤醒失败时交卷仍然有效，定时工作流也可处理队列中的任务。实际出分时间取决于 GitHub 排队和评分耗时。
 
 ## 4. 私库 `tcl-r24-score-archive`
 

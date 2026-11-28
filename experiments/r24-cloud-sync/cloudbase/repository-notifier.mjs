@@ -31,7 +31,7 @@ async function readShanghaiKey(env, versionId, fetchImpl, signal) {
 
 // A workflow_dispatch signal carries no submission data. The private runner pulls
 // eligible work from the committed queue using its own limited database role.
-export function createRepositoryNotifier({env = process.env, fetchImpl = fetch} = {}) {
+export function createRepositoryNotifier({env = process.env, fetchImpl = fetch, timeoutMs = 3000} = {}) {
   if (env.R24_REPO_WAKE_ENABLED !== 'true') return undefined;
   const name = env.R24_REPO_WAKE_REPOSITORY;
   const id = env.R24_REPO_WAKE_REPOSITORY_ID;
@@ -48,8 +48,8 @@ export function createRepositoryNotifier({env = process.env, fetchImpl = fetch} 
       (!injectedKey && !secretName)) return undefined;
 
   return async function notify() {
-    // The key lookup and all GitHub calls share the submission's wake budget.
-    const signal = AbortSignal.timeout(3000);
+    // The key lookup and all GitHub calls share one time budget.
+    const signal = AbortSignal.timeout(timeoutMs);
     const now = Math.floor(Date.now() / 1000);
     const data = encode({alg:'RS256',typ:'JWT'}) + '.' + encode({iat:now-60,exp:now+300,iss:app});
     let jwt;
