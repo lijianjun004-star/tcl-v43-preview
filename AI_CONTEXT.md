@@ -1,5 +1,11 @@
 # 练播房：模型通用项目上下文
 
+## 上海主函数已配置凭据名称和版本，专用角色待创建（2026-11-29 03:56 北京时间）
+
+上海 `tcl-r24-sync` 的环境配置已写入并回读确认 SSM 凭据名称 `r24-shanghai-github-wake` 和版本 `v1`，原有 GitHub App、安装和仓库标识均匹配。唤醒开关仍关闭。本次仅设置引用；部署身份查询凭据元数据和版本时收到 `UnauthorizedOperation`，尚未验证运行时可读性或 GitHub 签名。
+
+部署使用的共享角色为 `TCB_QcsRole`。目标专用角色 `R24ShanghaiScoreSyncRole` 尚未创建，CAM 拒绝部署身份的 `CreateRole` 请求（`AuthFailure.UnauthorizedOperation`）。后续需由具有 CAM 角色管理权限的人员创建该专用云函数运行角色，保留主入口现有业务权限，为这个角色仅增加目标上海凭据的 `ssm:GetSecretValue`，再将它绑定到主函数。验证签名及私库安装身份后方可开启提交唤醒并进行正常交卷验收。[腾讯云运行角色文档](https://cloud.tencent.com/document/product/583/47933) · [SSM 资源级权限](https://cloud.tencent.com/document/product/1140/40871)
+
 ## 上海提交唤醒 App 已安装，等待私钥接入（2026-11-28 21:43 北京时间）
 
 专用 GitHub App 已安装到私有评分仓库，安装页显示仅该仓库、Actions 读写和 Metadata 只读。上海 `tcl-r24-sync` 已回读确认 App、安装和仓库标识。主函数已部署上海 SSM 签名凭据读取代码，52 项离线测试通过，线上匿名 `GET /me` 返回 401 `AUTH_REQUIRED`。[函数与凭据说明](https://github.com/lijianjun004-star/tcl-v43-preview/commit/68ef46a)
