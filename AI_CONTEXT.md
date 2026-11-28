@@ -1,5 +1,15 @@
 # 练播房：模型通用项目上下文
 
+## 上海出题质量修复已部署（2026-11-29 北京时间）
+
+[PR #201](https://github.com/lijianjun004-star/tcl-v43-preview/pull/201) 已合并到 `feat/r24-shared-score-live`（`027eb25`）。[部署提交 `851c746`](https://github.com/lijianjun004-star/tcl-v43-preview/commit/851c746593f1e60983aa969e7b7f22b9f1746e36) 将上海入口升到 `R24-20261124.13-shared.2`，并将自动合并条件收紧为参考话术逐字相同。小数点和负号的回归用例已通过。指定 Node 测试 143/143，暂存页面的 Chromium 与出题套件 26/26，CloudBase 套件 61/61。提交树扫描结果为零项发现、零项覆盖缺口。
+
+上海 `tcl-r24-sync` 只更新代码。正式包的 24 项应用文件与预期一致，唯一业务差异为共享的 `overlay/assignment-drafts.mjs`。运行依赖、角色、全部 17 项环境变量及其他函数配置均已核对。npm 自动生成的隐藏缓存锁文件仅有许可证和测试工作区元数据变化。匿名 `GET /tcl-r24-sync/me` 返回 HTTP 401 `AUTH_REQUIRED`。本轮未修改数据库、评分授权或唤醒配置。
+
+静态上传限定在 `tcl-r24-cloud-sync-pilot/`。4 项资源先更新，`static-manifest.json` 最后更新。公网清单 SHA-256 为 `8ddf84d849610f7d66be25ff31097e5335abea9320def2db2e62c7f3ce998935`，41/41 项资源 SHA-256 均匹配。托管清单仍为 141 项，试点外 94 项和试点内的 5 项独立测试资源均保持原状。上海与 Pages 的 QA3 清单 SHA-256 均为 `ce897151ee99aeed5b9b946c27119b3a6b9f74ab372903b147b68a7a0e2556e1`。普通入口、脚本及清单均有 `no-store` 响应头。[上海入口](https://unknown-roadrunner-d7cap6e21f517-1519058345.tcloudbaseapp.com/tcl-r24-cloud-sync-pilot/)
+
+合成运营使用现有绑定登录，草稿权限查询成功，“AI 一键出题”按钮可见且可用。浏览器加载的两个出题模块与发布内容逐字节一致。全新浏览器会话首次遇到腾讯云风险提醒，点“继续访问”后页面返回 200，两次冒烟均未发出业务写请求或生成题目。线上同一份 10 条材料分别请求 10 题和 15 题的质量结果留待 Claude 复测。
+
 ## 上海交卷后自动唤醒 GitHub 评分已启用（2026-11-29 06:25 北京时间）
 
 上海主函数 `tcl-r24-sync` 继续使用 `TCB_QcsRole`。首次保存有资格的交卷并读到等待评分状态后，它异步调用上海 `default/tcl-r24-score-wake`。新函数使用 `R24ShanghaiScoreSyncRole` 读取上海 SSM 凭据 `r24-shanghai-github-wake` 的 `v1`，向固定私库发送 `submission_saved`。主函数已回读为 Active，调用凭据匹配，`R24_REPO_WAKE_ENABLED=true`。[部署代码](https://github.com/lijianjun004-star/tcl-v43-preview/commit/41afe55)
