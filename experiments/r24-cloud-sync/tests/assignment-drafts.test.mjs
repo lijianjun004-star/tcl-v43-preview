@@ -117,3 +117,13 @@ test('drafts that differ only in a fact such as a size are both kept', () => {
   assert.equal(result.merged, 0);
   assert.deepEqual(result.repeated, [[1, 2]]);
 });
+
+test('decimal points and minus signs carry meaning even when the rest of the answer matches', () => {
+  for (const [first, second] of [['功率约1.5瓦', '功率约15瓦'], ['最低温度−10°C', '最低温度10°C']]) {
+    const drafts = [first, second].map(answer => ({question: '这款产品的参数是多少？', answer, keyPoints: [answer]}));
+    const result = reviewRepeatedDraftQuestions(drafts);
+    assert.deepEqual(result.questions, drafts);
+    assert.equal(result.merged, 0);
+    assert.deepEqual(result.repeated, [[1, 2]]);
+  }
+});

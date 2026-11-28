@@ -5,7 +5,7 @@ import {
   readAssignmentDraftResponse,
   repeatedDraftNote,
   reviewRepeatedDraftQuestions,
-} from './assignment-drafts.mjs';
+} from './assignment-drafts.mjs?v=r24-sync-v2-20261124.13-shared.2';
 
 const draftErrorHints = {
   AI_DRAFT_UNAVAILABLE: '当前账号暂无法使用一键出题。',

@@ -107,8 +107,7 @@ export function reviewRepeatedDraftQuestions(rows) {
   const similar = [];
   let merged = 0;
   for (const row of rows) {
-    const answer = comparableText(row.answer);
-    if (kept.some(other => other.answer === answer)) { merged++; continue; }
+    if (kept.some(other => other.row.answer === row.answer)) { merged++; continue; }
     const grams = bigrams(row.answer);
     const question = comparableText(row.question);
     let best = -1;
@@ -119,7 +118,7 @@ export function reviewRepeatedDraftQuestions(rows) {
     });
     if (score >= REPEAT_SIMILARITY) repeated.push([best + 1, kept.length + 1]);
     else if (score >= REVIEW_SIMILARITY) similar.push([best + 1, kept.length + 1]);
-    kept.push({ row, grams, question, answer });
+    kept.push({ row, grams, question });
   }
   return { questions: kept.map(item => item.row), merged, repeated, similar };
 }
