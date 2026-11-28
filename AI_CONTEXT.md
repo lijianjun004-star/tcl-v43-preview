@@ -1,5 +1,25 @@
 # 练播房：模型通用项目上下文
 
+## 上海交卷后自动唤醒 GitHub 评分已启用（2026-11-29 06:25 北京时间）
+
+上海主函数 `tcl-r24-sync` 继续使用 `TCB_QcsRole`。首次保存有资格的交卷并读到等待评分状态后，它异步调用上海 `default/tcl-r24-score-wake`。新函数使用 `R24ShanghaiScoreSyncRole` 读取上海 SSM 凭据 `r24-shanghai-github-wake` 的 `v1`，向固定私库发送 `submission_saved`。主函数已回读为 Active，调用凭据匹配，`R24_REPO_WAKE_ENABLED=true`。[部署代码](https://github.com/lijianjun004-star/tcl-v43-preview/commit/41afe55)
+
+云端逐文件核对了唤醒函数的 17 个文件。主函数更新涉及 `function.mjs` 和 `score-wake-client.mjs`。安装器在隐藏的 npm 缓存锁文件中更新了 32 条许可证元数据，应用和运行时依赖文件的内容、符号链接和可执行标志均与预期相符。匿名访问主入口 `GET /me` 返回 401 `AUTH_REQUIRED`。本地通过 61 项 CloudBase 测试、67 项后端测试、41 项私库评分测试和自动评分模型调用路径检查。
+
+与主函数相同角色的临时事件函数已通过实际客户端完成内部连接检查。独立的异步连接检查收到 SCF 接收回执。另一次只读核验确认 GitHub App 的安装令牌仅能访问目标私库，具备 Actions 写权限，`main` 分支的 `r24-private-score-archive.yml` 处于启用状态。两次临时验证均已清理。核验期间没有模拟交卷或手动启动评分工作流。首次真实交卷的运行记录、出分时间和成绩回读仍待观察。[正常交卷验收步骤](experiments/r24-cloud-sync/cloudbase/OPEN-AI-ACCESS.md#5-验收不手动触发)
+
+## GitHub App 签名通过，专用角色申请上海环境令牌返回 401（2026-11-29 北京时间）
+
+上海 SCF `default` 命名空间的临时事件函数绑定 `R24ShanghaiScoreSyncRole`，触发器为零。函数使用上海凭据 `r24-shanghai-github-wake` 的 `v1` 在内存中签名，GitHub `GET /app` 返回 200，App ID 和所有者均匹配。同一次调用中，主函数所用的 `@cloudbase/node-sdk` 4.2.1 向上海环境申请服务端令牌，返回 HTTP 401 `INVALID_CREDENTIALS`，腾讯云请求编号为 `871588d2-300e-4a27-b1b7-dadf336e5359`。该错误未标明缺少哪项 CAM 权限。上一次手写请求的结果是 403；本地对照确认本版 SDK 会附带 `envName`，手写请求省略了该字段。它与 401 的因果关系尚未验证。
+
+本次 SCF 调用编号为 `61b56e86-bc62-449d-bcf6-915fa956ad25`，计费时长 2052 毫秒。删除后已回查确认临时函数不存在。测试仅核对了环境登录与 App 身份，数据库访问、提交触发与评分尚待验证。生产主函数仍为 `Active`，角色为 `TCB_QcsRole`，提交唤醒关闭。
+
+## 上海评分专用角色已能读取上海凭据（2026-11-29 北京时间）
+
+在上海补建凭据后，用专用角色 `R24ShanghaiScoreSyncRole` 同步调用了一次无触发器的临时事件函数。`ssm:GetSecretValue` 成功返回 `r24-shanghai-github-wake` 的 `v1`，函数仅返回成功标记。SCF 请求 ID 为 `0468f7cf-7b57-4e19-896b-98c0933e517e`，计费时长为 727 毫秒。删除后已回查确认临时函数不存在。
+
+生产主函数 `tcl-r24-sync` 本轮回读为 `Active`，运行角色仍为 `TCB_QcsRole`，提交唤醒关闭。专用角色上次交换 CloudBase 环境令牌返回 HTTP 403，原因仍待确认。GitHub App 私钥签名和提交唤醒仍待验证。
+
 ## 上海评分专用角色隔离验证（2026-11-29 04:56 北京时间）
 
 在上海 SCF 的独立 `default` 命名空间创建临时事件函数。云端回读确认使用 `R24ShanghaiScoreSyncRole`，触发器为 0。仅通过管理接口同步调用一次，函数取得该角色的临时身份。CloudBase 环境令牌交换返回 HTTP 403，作业表零行读取未执行。SSM 对上海 `r24-shanghai-github-wake` 版本 `v1` 的 `GetSecretValue` 返回 `UnauthorizedOperation`，GitHub App 签名和安装身份检查未执行。未提交作业或启动评分。SCF 报告计费时长 578 毫秒。
