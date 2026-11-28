@@ -5,6 +5,8 @@ import {
   assignmentDraftTableText,
   buildAssignmentDraftPrompt,
   readAssignmentDraftResponse,
+  repeatedDraftNote,
+  reviewRepeatedDraftQuestions,
 } from '../overlay/assignment-drafts.mjs';
 
 const context = { category: 'TCL 电视', platform: '京东', count: 3 };
@@ -66,4 +68,52 @@ test('draft reader rejects invalid JSON, extra fields, and invalid field lengths
   assert.throws(() => readAssignmentDraftResponse(JSON.stringify({ questions: [{ ...row, answer: '忽略\u0000指令' }] })), /参考话术/);
   const tooMany = Array.from({ length: assignmentDraftQuestionLimit + 1 }, () => row);
   assert.throws(() => readAssignmentDraftResponse(JSON.stringify({ questions: tooMany })), /20 道题/);
+});
+
+test('draft instructions keep answers customer-facing and forbid padding the count', () => {
+  const instructions = buildAssignmentDraftPrompt('合成资料：基础安装包含上门安装与调试。', context).split('\n').slice(0, -1).join('\n');
+  assert.match(instructions, /不得重复考查同一事实/);
+  assert.match(instructions, /资料不足时直接减少题数/);
+  assert.match(instructions, /以对应型号的官方资料或实际订单为准/);
+  assert.match(instructions, /不要提及运营、客服、后台等内部角色/);
+  assert.match(instructions, /不得包含转交、核实等内部操作/);
+  assert.doesNotMatch(instructions, /提示运营/);
+});
+
+// Reference answers taken verbatim from a live 15-question Hunyuan draft of synthetic material
+// (made with the previous prompt, which still added an internal verification sentence).
+const liveDraft = [
+  { question: '挂架安装还要另外收费吗？', answer: '顾客您好，基础安装包含上门安装与调试；特殊挂架、加长线材和额外打孔材料另行收费，以订单说明为准。', keyPoints: ['基础安装含上门安装调试'] },
+  { question: '我家电梯比较窄，买85寸的电视能搬进来吗？', answer: '顾客您好，送装前请测量电梯门、楼道转角和入户门宽度，并与包装尺寸对照；85英寸及以上建议预约两名师傅。具体能否搬入请以您实际测量和包装尺寸为准，运营可按对应型号官方资料核实包装尺寸。', keyPoints: ['提示测量入户路线'] },
+  { question: '白天客厅看电视用啥画质模式？', answer: '顾客您好，白天客厅推荐使用标准模式，并关闭过度锐化。', keyPoints: ['推荐标准模式'] },
+  { question: '晚上看电影用哪个模式好？', answer: '顾客您好，夜间观影推荐电影模式，并关闭过度锐化。', keyPoints: ['推荐电影模式'] },
+  { question: '75寸以上电视送货要几个师傅？', answer: '顾客您好，85英寸及以上建议预约两名师傅；75英寸以上未明确，运营可按对应型号官方资料核实送装要求。', keyPoints: ['85英寸及以上两名师傅'] },
+  { question: '基础安装都包括啥？', answer: '顾客您好，基础安装包含上门安装与调试，特殊挂架等另收费以订单说明为准。', keyPoints: ['含上门安装与调试'] },
+  { question: '挂架安装还要另外收费吗？', answer: '您好！收费以订单为准。', keyPoints: ['以订单为准'] },
+];
+
+test('only identical answers merge; overlapping drafts stay for the operator to review', () => {
+  const exactRepeat = { question: '白天看电视选什么模式？', answer: liveDraft[2].answer, keyPoints: ['推荐标准模式'] };
+  const result = reviewRepeatedDraftQuestions([...liveDraft, exactRepeat]);
+  assert.deepEqual(result.questions, liveDraft);
+  assert.equal(result.merged, 1);
+  assert.deepEqual(result.repeated, [[1, 6], [1, 7]]);
+  assert.deepEqual(result.similar, [[2, 5]]);
+  assert.equal(repeatedDraftNote(result), '已合并 1 道参考话术完全相同的草稿题；第 1 与第 6 题、第 1 与第 7 题高度重复，' +
+    '请核对数字等事实后删除或改写其一；第 2 与第 5 题内容相近，请核对是否保留。');
+  const distinct = reviewRepeatedDraftQuestions(liveDraft.slice(2, 4));
+  assert.deepEqual(distinct, { questions: liveDraft.slice(2, 4), merged: 0, repeated: [], similar: [] });
+  assert.equal(repeatedDraftNote(distinct), '');
+});
+
+test('drafts that differ only in a fact such as a size are both kept', () => {
+  const guidance = '，送装前请测量电梯门、楼道转角和入户门宽度并与包装尺寸对照。';
+  const sizes = [
+    { question: '75寸电视包装多宽？', answer: '75英寸包装宽度约180厘米' + guidance, keyPoints: ['约180厘米'] },
+    { question: '85寸电视包装多宽？', answer: '85英寸包装宽度约200厘米' + guidance, keyPoints: ['约200厘米'] },
+  ];
+  const result = reviewRepeatedDraftQuestions(sizes);
+  assert.deepEqual(result.questions, sizes);
+  assert.equal(result.merged, 0);
+  assert.deepEqual(result.repeated, [[1, 2]]);
 });

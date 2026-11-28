@@ -3,6 +3,8 @@ import {
   assignmentDraftTableText,
   buildAssignmentDraftPrompt,
   readAssignmentDraftResponse,
+  repeatedDraftNote,
+  reviewRepeatedDraftQuestions,
 } from './assignment-drafts.mjs';
 
 const draftErrorHints = {
@@ -200,6 +202,7 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
     generateButton.disabled = true;
     setCloudStatus('');
     let requested = false;
+    let repeated = {merged: 0, repeated: [], similar: []};
     try {
       const source = await readSource(setCloudStatus);
       if (!isCurrent()) return;
@@ -216,7 +219,8 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
         if (fallback && !generated.errorCode) throw new Error();
         const questions = readAssignmentDraftResponse(JSON.stringify({questions: generated.questions}));
         if (questions.some(row => !row.keyPoints.length)) throw new Error();
-        rows = questions;
+        repeated = reviewRepeatedDraftQuestions(questions);
+        rows = repeated.questions;
       } catch {
         throw Object.assign(new Error('云端草稿格式有误'), {
           code: 'INVALID_AI_JSON', requestId: generated?.requestId, retryCount: generated?.retryCount,
@@ -227,7 +231,7 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
       const reason = fallback ? '。' + draftErrorHint(generated.errorCode) : '';
       originNote.textContent = origin + reason + draftDiagnostics(generated);
       renderDraftRows();
-      draftStatus.textContent = `共 ${rows.length} 道草稿题，请核对后确认用于本次作业。`;
+      draftStatus.textContent = `共 ${rows.length} 道草稿题，请核对后确认用于本次作业。` + repeatedDraftNote(repeated);
       setCloudStatus(fallback ? '已启用兜底，请在下方核对资料和题目。' : '草稿已生成，可在下方编辑。');
     } catch (error) {
       if (!isCurrent()) return;
@@ -362,11 +366,12 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
     invalidate();
     rows = [];
     try {
-      rows = readAssignmentDraftResponse(response.value);
+      const repeated = reviewRepeatedDraftQuestions(readAssignmentDraftResponse(response.value));
+      rows = repeated.questions;
       origin = '手动导入草稿';
       generatedScope = undefined;
       originNote.textContent = origin;
-      draftStatus.textContent = `已读取 ${rows.length} 道草稿题。核对后请确认用于本次作业。`;
+      draftStatus.textContent = `已读取 ${rows.length} 道草稿题。核对后请确认用于本次作业。` + repeatedDraftNote(repeated);
     } catch (error) {
       draftStatus.textContent = error instanceof Error ? error.message : '读取草稿失败，请检查 JSON。';
     }
