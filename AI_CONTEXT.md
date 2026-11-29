@@ -1,5 +1,13 @@
 # 练播房：模型通用项目上下文
 
+## 上海运营端文件出题候选版 .13-shared.3（2026-11-29 UTC）
+
+「发布作业 → AI 出题草稿」可从手机选取 DOCX、文字型 PDF、UTF-8 TXT、Excel、CSV 或 TSV。运营可在浏览器本机预览并修改提取的正文，选定题数后点击「AI 一键出题」，再逐题审核并确认用于本次作业。更换文件失败可以恢复上一份资料中的修改。[手机界面](experiments/r24-cloud-sync/evidence/file-drafts/mobile-preview.png)
+
+在本机 Chromium 中，真实的合成 Word 段落与表格按原顺序出现，中文 PDF 的型号 A123 和价格 4999 元完整保留，扫描 PDF 得到可操作的错误提示。文件选择、编辑、替换和恢复期间记录到零次 POST。显式生成时，本地测试接口只收到当前文字、板块、平台和题数。复杂 PDF 的表格列及阅读顺序需在预览中核对。
+
+含后端、CloudBase 和出题模块的 Node 套件通过 147 项，移动端与桌面 Chromium 浏览器场景通过 18 项。候选站清单 SHA-256 为 `1beae01fde4e6726e494950736eaba8d754cd0f043f4e3cf8439e93bd608231e`，构建后校验了清单中的全部 41 项文件。本轮验证使用模拟模型。上海已部署版本见下一节。
+
 ## 上海出题质量修复已部署（2026-11-29 北京时间）
 
 [PR #201](https://github.com/lijianjun004-star/tcl-v43-preview/pull/201) 已合并到 `feat/r24-shared-score-live`（`027eb25`）。[部署提交 `851c746`](https://github.com/lijianjun004-star/tcl-v43-preview/commit/851c746593f1e60983aa969e7b7f22b9f1746e36) 将上海入口升到 `R24-20261124.13-shared.2`，并将自动合并条件收紧为参考话术逐字相同。小数点和负号的回归用例已通过。指定 Node 测试 143/143，暂存页面的 Chromium 与出题套件 26/26，CloudBase 套件 61/61。提交树扫描结果为零项发现、零项覆盖缺口。
