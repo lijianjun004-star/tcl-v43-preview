@@ -1,11 +1,12 @@
 import {aiModelLabel} from './ai-model-label.mjs?v=r24-sync-v2-20261124.13-shared.1';
 import {
-  assignmentDraftTableText,
+  assignmentDraftDocumentText,
+  assignmentDraftMaterialLimit,
   buildAssignmentDraftPrompt,
   readAssignmentDraftResponse,
   repeatedDraftNote,
   reviewRepeatedDraftQuestions,
-} from './assignment-drafts.mjs?v=r24-sync-v2-20261124.13-shared.2';
+} from './assignment-drafts.mjs?v=r24-sync-v2-20261124.13-shared.3';
 
 const draftErrorHints = {
   AI_DRAFT_UNAVAILABLE: '当前账号暂无法使用一键出题。',
@@ -44,43 +45,63 @@ function draftDiagnostics({requestId, retryCount, errorCode}) {
   return details.length ? '（' + details.join(' · ') + '）' : '';
 }
 
+const draftFileExtensions = ['docx', 'pdf', 'txt', 'xlsx', 'xls', 'csv', 'tsv'];
+
 export function assignmentDraftPanelHtml() {
   return `
 <details class="hub-fold" id="assignmentDraftPanel">
-  <summary><span><b>AI 出题草稿</b><small>从资料整理顾客弹幕、参考话术和评分要点</small></span><span class="fold-indicator" aria-hidden="true">展开 ›</span></summary>
+  <summary><span><b>AI 出题草稿</b><small>上传产品资料或粘贴文字，生成可编辑的题目</small></span><span class="fold-indicator" aria-hidden="true"></span></summary>
   <div class="hub-fold-body">
     <div class="cols-2">
-      <div class="field"><label for="assignmentDraftSourceMode">资料来源</label><select id="assignmentDraftSourceMode"><option value="text">粘贴文字</option><option value="table">读取表格</option></select></div>
+      <div class="field"><label for="assignmentDraftSourceMode">资料来源</label><select id="assignmentDraftSourceMode"><option value="file">上传资料文件</option><option value="text">粘贴文字</option></select></div>
       <div class="field"><label for="assignmentDraftCount">目标题数</label><select id="assignmentDraftCount"><option value="3">3 题</option><option value="5" selected>5 题</option><option value="7">7 题</option><option value="10">10 题</option><option value="15">15 题</option></select></div>
     </div>
-    <div id="assignmentDraftTextFields"><div class="field"><label for="assignmentDraftSourceText">场景、资料或客户原话</label><textarea id="assignmentDraftSourceText" rows="4" placeholder="粘贴顾客需求、使用场景或产品资料"></textarea></div></div>
-    <div id="assignmentDraftTableFields" hidden><div class="field"><label for="assignmentDraftSourceFile">选择 Excel 或文本表格</label><input id="assignmentDraftSourceFile" type="file" accept=".xlsx,.xls,.csv,.tsv"><small>支持 XLSX、XLS、CSV、TSV。较长资料可按主题分批。</small></div></div>
+    <div id="assignmentDraftTextFields" hidden><div class="field"><label for="assignmentDraftSourceText">场景、资料或客户原话</label><textarea id="assignmentDraftSourceText" rows="4" aria-describedby="assignmentDraftMaterialCount" placeholder="粘贴顾客需求、使用场景或产品资料"></textarea></div></div>
+    <div id="assignmentDraftFileFields">
+      <label class="draft-file-picker" for="assignmentDraftSourceFile">
+        <strong id="assignmentDraftPickLabel">选择资料文件</strong>
+        <span id="assignmentDraftFileTypes">Word（DOCX）、Excel（XLSX、XLS）、可提取文字的 PDF、TXT、CSV、TSV</span>
+        <input id="assignmentDraftSourceFile" type="file" accept="${draftFileExtensions.map(ext => '.' + ext).join(',')}" aria-labelledby="assignmentDraftPickLabel" aria-describedby="assignmentDraftFileTypes">
+      </label>
+      <div class="draft-file-result">
+        <p id="assignmentDraftFileStatus" class="scene-tip" role="status"></p>
+        <button type="button" class="btn soft small" id="assignmentDraftRestoreFile" hidden>恢复上一份资料</button>
+        <button type="button" class="btn soft small" id="assignmentDraftRemoveFile" hidden>移除文件</button>
+      </div>
+      <div id="assignmentDraftFilePreviewFields" class="field" hidden>
+        <label for="assignmentDraftFilePreview">出题资料预览（可编辑）</label>
+        <textarea id="assignmentDraftFilePreview" rows="5" aria-describedby="assignmentDraftMaterialCount"></textarea>
+      </div>
+    </div>
+    <p id="assignmentDraftMaterialCount" class="scene-tip" hidden></p>
     <div id="assignmentDraftCloudControls" hidden>
-      <p class="hub-task-tip">点击生成会将所选文字发送给已配置的模型服务。请先去除姓名、电话、地址等个人信息，并确认资料可分享。</p>
+      <p class="hub-task-tip">点「AI 一键出题」只会发送当前资料文字。请先删去姓名、电话、地址等个人信息。</p>
       <button type="button" class="btn dark" id="assignmentDraftGenerate" aria-describedby="assignmentDraftCloudStatus">AI 一键出题</button>
     </div>
     <p class="scene-tip" id="assignmentDraftCloudStatus" role="status" hidden></p>
     <button type="button" class="btn soft small" id="assignmentDraftRetryAccess" hidden>重试检查云端出题</button>
-    <p class="hub-task-tip">也可在此浏览器整理资料，再手动复制到 ChatGPT 或 Gemini。请仅提交可分享的内容。</p>
-    <button type="button" class="btn soft" id="assignmentDraftBuildPrompt">整理 AI 指令</button>
-    <p class="scene-tip" id="assignmentDraftPromptStatus" role="status"></p>
-    <div id="assignmentDraftPromptFields" hidden>
-      <div class="field"><label for="assignmentDraftPrompt">整理好的指令</label><textarea id="assignmentDraftPrompt" rows="6" readonly></textarea></div>
-      <div class="toolbar">
-        <button type="button" class="btn soft" id="assignmentDraftCopyPrompt">复制指令</button>
-        <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">打开 ChatGPT</a>
-        <a href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">打开 Gemini</a>
-      </div>
-    </div>
-    <div class="field"><label for="assignmentDraftResponse">粘贴 AI 返回的 JSON</label><textarea id="assignmentDraftResponse" rows="4" placeholder="粘贴完整的 JSON 结果"></textarea></div>
-    <button type="button" class="btn soft" id="assignmentDraftReadResponse">读取草稿</button>
     <div id="assignmentDraftReviewFields" hidden>
-      <p class="scene-tip" id="assignmentDraftOrigin" role="status"></p>
+      <p class="scene-tip" id="assignmentDraftOrigin" role="status" tabindex="-1"></p>
       <p class="scene-tip">请核对并修改题面、参考答案和评分要点。价款、配置和安装条款以核实后的资料为准。</p>
       <div id="assignmentDraftRows" class="question-list"></div>
       <div class="toolbar"><button type="button" class="btn dark" id="assignmentDraftConfirm">确认用于本次作业</button></div>
     </div>
     <p class="scene-tip" id="assignmentDraftStatus" role="status"></p>
+    <details id="assignmentDraftManual" class="draft-manual"><summary>手动整理指令或导入 AI 结果</summary>
+      <p class="hub-task-tip">也可在此浏览器整理资料，再手动复制到 ChatGPT 或 Gemini。请仅提交可分享的内容。</p>
+      <button type="button" class="btn soft" id="assignmentDraftBuildPrompt">整理 AI 指令</button>
+      <p class="scene-tip" id="assignmentDraftPromptStatus" role="status"></p>
+      <div id="assignmentDraftPromptFields" hidden>
+        <div class="field"><label for="assignmentDraftPrompt">整理好的指令</label><textarea id="assignmentDraftPrompt" rows="6" readonly></textarea></div>
+        <div class="toolbar">
+          <button type="button" class="btn soft" id="assignmentDraftCopyPrompt">复制指令</button>
+          <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">打开 ChatGPT</a>
+          <a href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">打开 Gemini</a>
+        </div>
+      </div>
+      <div class="field"><label for="assignmentDraftResponse">粘贴 AI 返回的 JSON</label><textarea id="assignmentDraftResponse" rows="4" placeholder="粘贴完整的 JSON 结果"></textarea></div>
+      <button type="button" class="btn soft" id="assignmentDraftReadResponse">读取草稿</button>
+    </details>
   </div>
 </details>`;
 }
@@ -92,6 +113,13 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
   const mode = find('SourceMode');
   const sourceText = find('SourceText');
   const sourceFile = find('SourceFile');
+  const previewFields = find('FilePreviewFields');
+  const filePreview = find('FilePreview');
+  const fileStatus = find('FileStatus');
+  const removeFile = find('RemoveFile');
+  const restoreFile = find('RestoreFile');
+  const manual = find('Manual');
+  const materialCount = find('MaterialCount');
   const count = find('Count');
   const buildButton = find('BuildPrompt');
   const promptFields = find('PromptFields');
@@ -112,6 +140,8 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
   let generatedScope;
   let sourceRevision = 0;
   let draftRevision = 0;
+  let fileRevision = 0;
+  let previousPreview;
   let promptScope;
   let cloudAvailable;
   let checkingCloud = false;
@@ -140,28 +170,97 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
     }
   }
 
+  function selectedMaterial() {
+    return mode.value === 'file' ? filePreview.value : sourceText.value;
+  }
+
+  function syncSourceControls() {
+    const length = selectedMaterial().trim().length;
+    const tooLong = length > assignmentDraftMaterialLimit;
+    const ready = length > 0 && !tooLong;
+    materialCount.hidden = !length;
+    materialCount.textContent = tooLong
+      ? `已超出 ${(length - assignmentDraftMaterialLimit).toLocaleString('zh-CN')} 字，请删减资料后再出题。`
+      : `${length.toLocaleString('zh-CN')} / ${assignmentDraftMaterialLimit.toLocaleString('zh-CN')} 字`;
+    generateButton.disabled = generating || !ready;
+    buildButton.disabled = !ready;
+  }
+
   mode.addEventListener('change', () => {
     find('TextFields').hidden = mode.value !== 'text';
-    find('TableFields').hidden = mode.value !== 'table';
+    find('FileFields').hidden = mode.value !== 'file';
     sourceChanged();
+    syncSourceControls();
   });
-  sourceText.addEventListener('input', sourceChanged);
-  sourceFile.addEventListener('change', sourceChanged);
+  for (const editor of [sourceText, filePreview]) editor.addEventListener('input', () => {
+    sourceChanged();
+    syncSourceControls();
+  });
   count.addEventListener('change', sourceChanged);
   for (const input of scopeInputs) input.addEventListener('change', sourceChanged);
+
+  async function selectFile(file) {
+    const revision = ++fileRevision;
+    if (!file) previousPreview = undefined;
+    else if (!previewFields.hidden) previousPreview = { text: filePreview.value, status: fileStatus.textContent };
+    restoreFile.hidden = true;
+    filePreview.value = '';
+    previewFields.hidden = true;
+    find('PickLabel').textContent = file ? '更换资料文件' : '选择资料文件';
+    removeFile.hidden = !file;
+    fileStatus.textContent = file ? `正在本机解析「${file.name}」…` : '';
+    sourceChanged();
+    syncSourceControls();
+    if (!file) return;
+    const ext = file.name.split('.').pop().toLowerCase();
+    try {
+      if (!file.name.includes('.') || !draftFileExtensions.includes(ext)) {
+        throw new Error('请选择 DOCX、可提取文字的 PDF、TXT、Excel、CSV 或 TSV 文件。');
+      }
+      const maxMB = ['txt', 'csv', 'tsv'].includes(ext) ? 2 : 15;
+      if (!file.size) throw new Error('文件是空的，请选择含有正文或表格的文件。');
+      if (file.size > maxMB * 1024 * 1024) throw new Error(`文件超过 ${maxMB} MB，请拆分后再选择。`);
+      const parsed = await parseDocumentFile(file, { assignmentExcel: true });
+      if (!panel.isConnected || revision !== fileRevision) return;
+      filePreview.value = assignmentDraftDocumentText(parsed);
+      previewFields.hidden = false;
+      previousPreview = undefined;
+      fileStatus.textContent = `已在本机解析「${file.name}」` +
+        (ext === 'pdf' ? '。请核对型号、价格和表格列。图片和扫描页需先识别成文字。' : '');
+    } catch (error) {
+      if (!panel.isConnected || revision !== fileRevision) return;
+      restoreFile.hidden = !previousPreview;
+      const reason = error instanceof Error ? error.message : '请重新选择资料文件。';
+      const advice = ext === 'pdf' ? '也可将正文另存为 DOCX 或 TXT 后重试。' : '';
+      fileStatus.textContent = `未能解析「${file.name}」。${reason} ${advice}`.trimEnd();
+    }
+    syncSourceControls();
+  }
+
+  sourceFile.addEventListener('change', () => { void selectFile(sourceFile.files?.[0]); });
+  restoreFile.addEventListener('click', () => {
+    if (restoreFile.hidden || !previousPreview) return;
+    sourceFile.value = '';
+    filePreview.value = previousPreview.text;
+    fileStatus.textContent = previousPreview.status;
+    previousPreview = undefined;
+    restoreFile.hidden = true;
+    previewFields.hidden = false;
+    sourceChanged();
+    syncSourceControls();
+    filePreview.focus();
+  });
+  removeFile.addEventListener('click', () => {
+    sourceFile.value = '';
+    void selectFile(null);
+    sourceFile.focus();
+  });
+  manual.open = !cloud;
+  syncSourceControls();
 
   function sameScope(scope) {
     const current = getAssignmentScope();
     return scope.boardId === current.boardId && scope.category === current.category && scope.platform === current.platform;
-  }
-
-  async function readSource(status) {
-    if (mode.value !== 'table') return sourceText.value;
-    const file = sourceFile.files?.[0];
-    if (!file) throw new Error('请先选择表格文件。');
-    if (!/\.(xlsx?|csv|tsv)$/iu.test(file.name)) throw new Error('请选择 XLSX、XLS、CSV 或 TSV 文件。');
-    status('正在本地读取表格…');
-    return assignmentDraftTableText(await parseDocumentFile(file, { assignmentExcel: true }));
   }
 
   const isCurrentCloud = () => panel.isConnected && cloud?.isCurrent();
@@ -176,11 +275,13 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
       if (!isCurrentCloud()) return;
       cloudAvailable = available === true;
       cloudControls.hidden = !cloudAvailable;
+      if (!cloudAvailable) manual.open = true;
       setCloudStatus(cloudAvailable ? '' : '当前账号暂无法使用云端出题，可继续手动整理指令。');
     } catch {
       if (!isCurrentCloud()) return;
       setCloudStatus('暂时无法确认云端出题服务。可以重试检查或继续手动整理指令。');
       retryButton.hidden = false;
+      manual.open = true;
     } finally {
       checkingCloud = false;
     }
@@ -193,7 +294,7 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
   }
 
   generateButton.addEventListener('click', async () => {
-    if (!cloudAvailable || !isCurrentCloud() || generating) return;
+    if (!cloudAvailable || !isCurrentCloud() || generateButton.disabled) return;
     const revision = draftRevision;
     const scope = getAssignmentScope();
     const desiredCount = Number(count.value);
@@ -201,16 +302,12 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
     generating = true;
     generateButton.disabled = true;
     setCloudStatus('');
-    let requested = false;
     let repeated = {merged: 0, repeated: [], similar: []};
     try {
-      const source = await readSource(setCloudStatus);
-      if (!isCurrent()) return;
-      if (!source.trim()) throw new Error('请先输入出题资料。');
+      const source = selectedMaterial().trim();
       invalidate();
       setCloudStatus('正在生成草稿，请稍候…');
-      requested = true;
-      const generated = await cloud.generate({ material: source.trim(), boardId: scope.boardId, platform: scope.platform, count: desiredCount });
+      const generated = await cloud.generate({ material: source, boardId: scope.boardId, platform: scope.platform, count: desiredCount });
       if (!isCurrent()) return;
       const fallback = generated?.source === 'fallback' && generated.degraded === true;
       const modelLabel = aiModelLabel(generated);
@@ -235,13 +332,10 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
       setCloudStatus(fallback ? '已启用兜底，请在下方核对资料和题目。' : '草稿已生成，可在下方编辑。');
     } catch (error) {
       if (!isCurrent()) return;
-      if (!requested) {
-        setCloudStatus(error instanceof Error ? error.message : '资料读取失败，请重试。');
-        return;
-      }
       if (error?.code === 'AI_DRAFT_UNAVAILABLE') {
         cloudAvailable = false;
         cloudControls.hidden = true;
+        manual.open = true;
       }
       const code = error?.code;
       const previous = rows.length ? '下方保留了上一次的草稿。' : '';
@@ -249,31 +343,22 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
         draftDiagnostics({errorCode: code, requestId: error?.requestId, retryCount: error?.retryCount}));
     } finally {
       generating = false;
-      generateButton.disabled = false;
+      syncSourceControls();
     }
   });
 
-  buildButton.addEventListener('click', async () => {
-    const revision = ++sourceRevision;
+  buildButton.addEventListener('click', () => {
+    if (buildButton.disabled) return;
     const scope = getAssignmentScope();
-    const desiredCount = Number(count.value);
-    const currentSource = () => panel.isConnected && revision === sourceRevision;
-    prompt.value = '';
-    promptFields.hidden = true;
-    promptStatus.textContent = '';
-    buildButton.disabled = true;
     try {
-      const source = await readSource(message => { promptStatus.textContent = message; });
-      if (!currentSource()) return;
-      if (!sameScope(scope)) throw new Error('训练板块或平台已变化，请重新整理指令。');
-      prompt.value = buildAssignmentDraftPrompt(source, { ...scope, count: desiredCount });
+      prompt.value = buildAssignmentDraftPrompt(selectedMaterial().trim(), { ...scope, count: Number(count.value) });
       promptScope = scope;
       promptFields.hidden = false;
       promptStatus.textContent = '指令已整理。复制后可在所选 AI 服务中生成草稿。';
     } catch (error) {
-      if (currentSource()) promptStatus.textContent = error instanceof Error ? error.message : '资料读取失败，请重试。';
-    } finally {
-      buildButton.disabled = false;
+      prompt.value = '';
+      promptFields.hidden = true;
+      promptStatus.textContent = error instanceof Error ? error.message : '请检查出题资料。';
     }
   });
 
@@ -376,6 +461,7 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
       draftStatus.textContent = error instanceof Error ? error.message : '读取草稿失败，请检查 JSON。';
     }
     renderDraftRows();
+    if (rows.length) originNote.focus();
   });
 
   find('Confirm').addEventListener('click', () => {

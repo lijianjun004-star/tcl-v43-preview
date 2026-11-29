@@ -5,13 +5,14 @@ import hashlib
 import json
 import re
 import shutil
+import textwrap
 from pathlib import Path
 from urllib.parse import urlsplit
 
 BASE_PIN = "ce897151ee99aeed5b9b946c27119b3a6b9f74ab372903b147b68a7a0e2556e1"
-VERSION = "r24-paraformer-excel-cloud-sync-v2-20261124.13-shared.2"
-SHORT_VERSION = "R24-20261124.13-shared.2"
-ASSET_REVISION = "r24-sync-v2-20261124.13-shared.2"
+VERSION = "r24-paraformer-excel-cloud-sync-v2-20261124.13-shared.3"
+SHORT_VERSION = "R24-20261124.13-shared.3"
+ASSET_REVISION = "r24-sync-v2-20261124.13-shared.3"
 
 
 def digest(path):
@@ -19,10 +20,11 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def update_assignment_excel_limit(parser_path):
-    # Apply the pilot option to the verified QA3 parser without changing its defaults.
+def update_document_parser(parser_path):
+    # Enable the pilot XLSX option and load its corrected PDF reader.
     source = parser_path.read_text(encoding="utf-8")
     replacements = (
+        ("from './pdf.js';", f"from './pdf.js?v={ASSET_REVISION}';"),
         ("import { readZipEntries } from './zip.js';",
          "import { ZIP_LIMITS, readZipEntries } from './zip.js';"),
         ("export async function parseXlsxBuffer(buffer, fileName) {\n"
@@ -39,9 +41,31 @@ def update_assignment_excel_limit(parser_path):
     )
     for before, after in replacements:
         if source.count(before) != 1:
-            raise ValueError("QA3 parser no longer matches the XLSX overlay")
+            raise ValueError("QA3 parser no longer matches the pilot document overlay")
         source = source.replace(before, after, 1)
     parser_path.write_text(source, encoding="utf-8")
+
+
+def update_pdf_text_layout(pdf_path, layout_path):
+    # Keep QA3's literal/hex/array string decoding and CMap handling.
+    source = pdf_path.read_text(encoding="utf-8")
+    start = source.index("  const btEtRegex =", source.index("function extractTextFromContentStream("))
+    decode_start = source.index("      if (operand.startsWith('(')) {", start)
+    decode_end = source.index("    }\n    if (currentLine.trim()) lines.push(currentLine.trim());", decode_start)
+    end = source.index("  return lines;", decode_end)
+    decode = textwrap.indent(textwrap.dedent(source[decode_start:decode_end]), "    ")
+    layout = layout_path.read_text(encoding="utf-8")
+    source = source[:start] + """  let currentLine = '';
+  for (const operand of positionedPdfTextOperands(streamText)) {
+    if (operand === null) {
+      if (currentLine.trim()) lines.push(currentLine.trim());
+      currentLine = '';
+      continue;
+    }
+""" + decode + """  }
+  if (currentLine.trim()) lines.push(currentLine.trim());
+""" + source[end:]
+    pdf_path.write_text(source + "\n" + layout, encoding="utf-8")
 
 
 def main():
@@ -103,7 +127,8 @@ def main():
     for name in ("app.js", "assignment-sync.mjs", "assignment-drafts.mjs", "assignment-draft-panel.mjs",
                  "assignment-evaluation.mjs", "assignment-evaluation.css", "ai-model-label.mjs"):
         shutil.copyfile(overlay / name, target / name)
-    update_assignment_excel_limit(target / "lib/parser.js")
+    update_document_parser(target / "lib/parser.js")
+    update_pdf_text_layout(target / "lib/pdf.js", overlay / "pdf-text-layout.mjs")
     shutil.copyfile(overlay.parent / "backend/vendor/assignment-excel.mjs", target / "assignment-excel.mjs")
     if args.api_base:
         config = {"assignmentSync": {"envId": args.env_id, "apiBase": args.api_base}}

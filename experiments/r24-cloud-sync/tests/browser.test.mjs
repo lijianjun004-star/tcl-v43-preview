@@ -148,6 +148,44 @@ make_xlsx(argv[4], [12 * mib + 1])
   return { largest, beyond, entryBeyond };
 }
 
+async function makeDraftDocuments(context, directory) {
+  const docx = join(directory, '产品介绍.docx');
+  await promisify(execFile)('python3', ['-c', `
+from sys import argv
+from zipfile import ZipFile, ZIP_DEFLATED
+
+with ZipFile(argv[1], 'w', ZIP_DEFLATED) as archive:
+    archive.writestr('[Content_Types].xml', '''<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>''')
+    archive.writestr('_rels/.rels', '''<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>''')
+    archive.writestr('word/document.xml', '''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>送装须知</w:t></w:r></w:p>
+<w:tbl><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>上门服务</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>提前预约</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:p><w:r><w:t>请预留电梯通道</w:t></w:r></w:p>
+</w:body></w:document>''')
+`, docx]);
+
+  const printPage = await context.newPage();
+  try {
+    await printPage.setContent('<p>电视型号 A123，价格 4999 元。</p><p>送装前请预约。</p>');
+    const textPdf = {name: '电视资料.pdf', mimeType: 'application/pdf', buffer: await printPage.pdf()};
+    await printPage.setContent('<canvas width="300" height="100"></canvas>');
+    await printPage.evaluate(() => document.querySelector('canvas').getContext('2d').fillText('Delivery', 10, 40));
+    const scannedPdf = {name: '扫描件.pdf', mimeType: 'application/pdf', buffer: await printPage.pdf()};
+    return {docx, textPdf, scannedPdf};
+  } finally {
+    await printPage.close();
+  }
+}
+
+async function waitForFilePreview(page, fragment) {
+  await page.waitForFunction(text => document.querySelector('#assignmentDraftFilePreview')?.value.includes(text), fragment);
+}
+
 async function startTextPractice(page, enter) {
   if (enter) await enter();
   const start = page.locator('#startScene');
@@ -363,7 +401,7 @@ test('operator reviews an AI draft made from text or Excel before sharing its ba
   const panel = page.locator('#assignmentDraftPanel');
   const [availability] = await Promise.all([
     page.waitForResponse(response => draftResponse('GET', response)),
-    panel.locator('summary').click(),
+    panel.locator(':scope > summary').click(),
   ]);
   assert.deepEqual(await availability.json(), { available: false });
   assert.equal(await panel.locator('#assignmentDraftGenerate').isVisible(), false);
@@ -393,14 +431,18 @@ test('operator reviews an AI draft made from text or Excel before sharing its ba
   await panel.locator('#assignmentDraftCopyPrompt').click();
   await page.waitForFunction(async text => await navigator.clipboard.readText() === text, fromText);
 
-  await panel.locator('#assignmentDraftSourceMode').selectOption('table');
+  await panel.locator('#assignmentDraftSourceMode').selectOption('file');
   await panel.locator('#assignmentDraftSourceFile').setInputFiles(excel);
+  await waitForFilePreview(page, questions[2]);
+  const filePreview = panel.locator('#assignmentDraftFilePreview');
+  const reviewedText = (await filePreview.inputValue()).replace(questions[0], '合成场景：安装前应准备哪些资料？');
+  await filePreview.fill(reviewedText);
   await panel.locator('#assignmentDraftBuildPrompt').click();
-  await page.waitForFunction(question =>
-    document.querySelector('#assignmentDraftPrompt')?.value.includes(question), questions[0]);
+  await prompt.waitFor();
   const fromTable = await prompt.inputValue();
-  assert.doesNotMatch(fromTable, /合成资料：电视到货前/);
-  assert.ok(fromTable.includes(questions[2]));
+  assert.equal(JSON.parse(fromTable.split('\n').at(-1)).material, reviewedText);
+  assert.ok(!fromTable.includes(questions[0]));
+  assert.equal(server.requests.filter(req => req.method === 'POST' && req.path === draftPath).length, 0);
 
   // A synthetic response stands in for the copy sent to an AI tool and pasted back by the operator.
   await panel.locator('#assignmentDraftResponse').fill(JSON.stringify(exampleReply));
@@ -437,7 +479,8 @@ test('operator reviews an AI draft made from text or Excel before sharing its ba
   assert.deepEqual(assignment.questions[0].keyPoints, exampleReply.questions[0].keyPoints);
   const posted = JSON.stringify(published.request().postDataJSON());
   assert.ok(!posted.includes(sourceText));
-  assert.ok(!posted.includes(questions[0]));
+  assert.ok(!posted.includes('合成场景：安装前应准备哪些资料？'));
+  assert.ok(!posted.includes(questions[2]));
 
   const trainee = await newPage();
   await signIn(trainee.page, anchor);
@@ -448,6 +491,121 @@ test('operator reviews an AI draft made from text or Excel before sharing its ba
     () => trainee.page.locator(`#assignmentSearchResults [data-join-assignment="${assignment.id}"]`).click());
   await trainee.page.locator('#liveQText').filter({ hasText: finalQuestion }).waitFor();
   assert.deepEqual([...errors, ...trainee.errors], []);
+});
+
+test('an operator previews real documents locally and only sends the edited material on request', { timeout: 60_000 }, async t => {
+  const { excel, newPage } = await browserFixture(t, {
+    draftGeneration: {
+      canGenerate: actor => actor.id === operator.id,
+      async generate() {
+        return {
+          questions: [{question: '送装前要预约吗？', answer: '请提前预约上门时间。', keyPoints: ['预约时间']}],
+          httpStatus: 200, retryCount: 0,
+        };
+      },
+    },
+  });
+  const { page, context, errors } = await newPage('/sync/', 375);
+  const { docx, textPdf, scannedPdf } = await makeDraftDocuments(context, dirname(excel));
+  await signIn(page, operator);
+  await page.locator('[data-ops-tab="publish"]').click();
+  const panel = page.locator('#assignmentDraftPanel');
+  await panel.locator(':scope > summary').click();
+  const generate = panel.locator('#assignmentDraftGenerate');
+  await generate.waitFor();
+  const mode = panel.locator('#assignmentDraftSourceMode');
+  const file = panel.locator('#assignmentDraftSourceFile');
+  const preview = panel.locator('#assignmentDraftFilePreview');
+  const status = panel.locator('#assignmentDraftFileStatus');
+  const build = panel.locator('#assignmentDraftBuildPrompt');
+  const manual = panel.locator('#assignmentDraftManual');
+  const remove = panel.locator('#assignmentDraftRemoveFile');
+  assert.equal(await mode.inputValue(), 'file');
+  assert.equal(await generate.isDisabled(), true);
+  assert.equal(await manual.evaluate(details => details.open), false);
+  const posts = [];
+  page.on('request', request => { if (request.method() === 'POST') posts.push(request); });
+
+  const txt = {name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('第一行产品信息\n第二行送装说明')};
+  const csv = {name: 'catalog.csv', mimeType: 'text/csv', buffer: Buffer.from('产品,说明\n电视,"型号 A, B"')};
+  const tsv = {name: 'delivery.tsv', mimeType: 'text/tab-separated-values', buffer: Buffer.from('型号\t送装\nQ123\t预约')};
+  for (const [document, expected] of [
+    [txt, '第一行产品信息\n第二行送装说明'],
+    [docx, '送装须知\n上门服务\t提前预约\n请预留电梯通道'],
+    [csv, '产品\t说明\n电视\t型号 A, B'],
+    [tsv, '型号\t送装\nQ123\t预约'],
+  ]) {
+    await file.setInputFiles(document);
+    await waitForFilePreview(page, expected);
+    assert.equal(await preview.inputValue(), expected);
+    assert.equal(await generate.isEnabled(), true);
+  }
+  await file.setInputFiles(textPdf);
+  await status.filter({hasText: '已在本机解析「电视资料.pdf」'}).waitFor();
+  assert.match((await preview.inputValue()).trim(),
+    /^电视型号[ \t]*A123[ \t]*，价格[ \t]*4999[ \t]*元。\n+送装前请预约。$/u);
+  await checkNoOverflow(page);
+
+  const edited = '可发送的送装说明：上门服务需要提前预约。';
+  await preview.fill(edited);
+  await manual.locator('summary').click();
+  await build.click();
+  const prompt = panel.locator('#assignmentDraftPrompt');
+  assert.equal(JSON.parse((await prompt.inputValue()).split('\n').at(-1)).material, edited);
+  await file.setInputFiles(scannedPdf);
+  await status.filter({hasText: /OCR|无可复制文字|文字层/}).waitFor();
+  assert.equal(await preview.inputValue(), '');
+  assert.equal(await prompt.inputValue(), '');
+  assert.equal(await generate.isDisabled(), true);
+  assert.equal(await build.isDisabled(), true);
+  await generate.dispatchEvent('click');
+  await panel.locator('#assignmentDraftRestoreFile').click();
+  assert.equal(await preview.inputValue(), edited);
+  assert.equal(await prompt.inputValue(), '');
+  assert.equal(await generate.isEnabled(), true);
+  assert.equal(posts.length, 0);
+
+  // Hold one file read until its replacement is visible, then let the older read finish.
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () {
+      const bytes = await read.call(this);
+      if (this.name === 'slow.txt') await new Promise(resolve => { window.finishOldRead = resolve; });
+      return bytes;
+    };
+  });
+  await file.setInputFiles({...txt, name: 'slow.txt'});
+  await page.waitForFunction(() => typeof window.finishOldRead === 'function');
+  assert.equal(await generate.isDisabled(), true);
+  await file.setInputFiles(docx);
+  await waitForFilePreview(page, '请预留电梯通道');
+  await page.evaluate(() => window.finishOldRead());
+  assert.match(await preview.inputValue(), /请预留电梯通道/);
+  await remove.click();
+  assert.equal(await preview.inputValue(), '');
+  assert.equal(await file.inputValue(), '');
+  assert.equal(await generate.isDisabled(), true);
+  assert.equal(await build.isDisabled(), true);
+  await generate.dispatchEvent('click');
+
+  await file.setInputFiles(docx);
+  await waitForFilePreview(page, '请预留电梯通道');
+  await preview.fill('字'.repeat(20_001));
+  assert.equal(await generate.isDisabled(), true);
+  assert.equal(await build.isDisabled(), true);
+  await preview.fill(edited);
+  assert.equal(posts.length, 0);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => draftResponse('POST', r)),
+    generate.click(),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.equal(posts.length, 1);
+  const sent = posts[0].postDataJSON();
+  assert.deepEqual(Object.keys(sent).sort(), ['boardId', 'count', 'material', 'platform']);
+  assert.equal(sent.material, edited);
+  await panel.locator('[data-assignment-draft-row]').waitFor();
+  assert.deepEqual(errors, []);
 });
 
 test('one-click cloud drafts use text and Excel, discard stale results, and publish only after review', { timeout: 60_000 }, async t => {
@@ -491,12 +649,13 @@ test('one-click cloud drafts use text and Excel, discard stale results, and publ
     const panel = page.locator('#assignmentDraftPanel');
     const [capability] = await Promise.all([
       page.waitForResponse(response => draftResponse('GET', response)),
-      panel.locator('summary').click(),
+      panel.locator(':scope > summary').click(),
     ]);
     assert.deepEqual(await capability.json(), { available: true });
     const generate = panel.locator('#assignmentDraftGenerate');
     await generate.waitFor();
     await panel.locator('#assignmentDraftCount').selectOption('3');
+    await panel.locator('#assignmentDraftSourceMode').selectOption('text');
     const source = panel.locator('#assignmentDraftSourceText');
     await source.fill(sourceText);
     await generate.click();
@@ -528,8 +687,13 @@ test('one-click cloud drafts use text and Excel, discard stale results, and publ
     await page.waitForFunction(expected =>
       document.querySelector('[data-draft-field="question"]')?.value === expected, textQuestion);
 
-    await panel.locator('#assignmentDraftSourceMode').selectOption('table');
+    await panel.locator('#assignmentDraftSourceMode').selectOption('file');
     await panel.locator('#assignmentDraftSourceFile').setInputFiles(excel);
+    await waitForFilePreview(page, questions[2]);
+    const filePreview = panel.locator('#assignmentDraftFilePreview');
+    const reviewedText = (await filePreview.inputValue()).replace(questions[0], '已核对的送装资料');
+    await filePreview.fill(reviewedText);
+    assert.equal(server.requests.filter(req => req.method === 'POST' && req.path === draftPath).length, 2);
     const [fromTable] = await Promise.all([
       page.waitForResponse(response => draftResponse('POST', response)),
       generate.click(),
@@ -537,8 +701,9 @@ test('one-click cloud drafts use text and Excel, discard stale results, and publ
     assert.equal(fromTable.status(), 200);
     const { material, ...settings } = fromTable.request().postDataJSON();
     assert.deepEqual(settings, { boardId: '01', platform: '京东', count: 3 });
-    assert.ok(material.includes(questions[0]) && material.includes(questions[2]));
-    assert.equal(material.includes(newerSource), false);
+    assert.equal(material, reviewedText);
+    assert.ok(!material.includes(questions[0]));
+    assert.ok(!material.includes(newerSource));
     assert.deepEqual(calls.map(call => call.principal), [operator.id, operator.id, operator.id]);
     assert.ok(calls[0].prompt.includes(sourceText));
     assert.ok(calls[1].prompt.includes(newerSource));
@@ -595,8 +760,9 @@ test('operator can distinguish a gateway failure and a local fallback through ed
   await page.locator('[data-ops-tab="publish"]').click();
   await page.locator('#assignmentTitle').fill('合成兜底练习');
   const panel = page.locator('#assignmentDraftPanel');
-  await panel.locator('summary').click();
+  await panel.locator(':scope > summary').click();
   const generate = panel.locator('#assignmentDraftGenerate');
+  await panel.locator('#assignmentDraftSourceMode').selectOption('text');
   const material = panel.locator('#assignmentDraftSourceText');
   const origin = panel.locator('#assignmentDraftOrigin');
   const status = panel.locator('#assignmentDraftCloudStatus');
@@ -725,7 +891,7 @@ test('a new browser requires a valid code and a different role on a bound browse
 test('login validates the 28-character R24 format and normalizes real clipboard paste', { timeout: 45_000 }, async t => {
   const { server, newPage } = await browserFixture(t);
   const { page, context, errors } = await newPage();
-  const shortVersion = 'R24-20261124.13-shared.2';
+  const shortVersion = 'R24-20261124.13-shared.3';
   const mode = page.locator('#modeText');
   const field = page.locator('#syncActivationCode');
   const submit = page.locator('#syncLoginForm button[type="submit"]');
@@ -1177,8 +1343,9 @@ for (const [width, source] of [[375, 'openai_gateway'], [390, 'openai_gateway'],
     await ops.locator('#assignmentBoard').selectOption('01');
     await ops.locator('#assignmentPlatform').selectOption('京东');
     const draft = ops.locator('#assignmentDraftPanel');
-    await draft.locator('summary').click();
+    await draft.locator(':scope > summary').click();
     await draft.locator('#assignmentDraftCount').selectOption('3');
+    await draft.locator('#assignmentDraftSourceMode').selectOption('text');
     const material = draft.locator('#assignmentDraftSourceText');
     const generate = draft.locator('#assignmentDraftGenerate');
     await material.fill(JSON.stringify({questions: practiceDraft}));

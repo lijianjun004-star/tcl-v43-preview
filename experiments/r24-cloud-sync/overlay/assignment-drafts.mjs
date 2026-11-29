@@ -1,9 +1,9 @@
 export const assignmentDraftQuestionLimit = 20;
+export const assignmentDraftMaterialLimit = 20_000;
 
-const materialLimit = 20_000;
 const responseLimit = 150_000;
 const unusableControl = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u;
-const materialTooLarge = 'AI 出题资料最多 20000 字，请节选文本或拆分工作表。';
+const materialTooLarge = 'AI 出题资料最多 20000 字，请节选内容或拆分文件后重试。';
 
 function boundedText(value, field, limit, minimum = 1) {
   const normalized = typeof value === 'string' ? value.trim() : '';
@@ -14,8 +14,8 @@ function boundedText(value, field, limit, minimum = 1) {
 }
 
 function materialText(value) {
-  if (typeof value === 'string' && value.length > materialLimit) throw new Error(materialTooLarge);
-  return boundedText(value, '出题资料', materialLimit);
+  if (typeof value === 'string' && value.length > assignmentDraftMaterialLimit) throw new Error(materialTooLarge);
+  return boundedText(value, '出题资料', assignmentDraftMaterialLimit);
 }
 
 export function buildAssignmentDraftPrompt(source, { category, platform, count = 7 } = {}) {
@@ -43,25 +43,47 @@ function cellText(value) {
   if (typeof value !== 'string' && typeof value !== 'boolean' && !Number.isFinite(value)) {
     throw new Error('表格包含无法转换为文字的单元格，请先整理资料。');
   }
-  return String(value).trim().replace(/\r\n?|\n/g, '\\n').replace(/\t/g, '\\t');
+  const text = String(value).trim();
+  if (text.length > assignmentDraftMaterialLimit) throw new Error(materialTooLarge);
+  return text.replace(/\r\n?|\n/g, '\\n').replace(/\t/g, '\\t');
 }
 
-export function assignmentDraftTableText(parsed) {
-  if (!Array.isArray(parsed?.blocks)) throw new Error('未读取到可用于出题的表格。');
+function tableRowText(cells) {
+  if (!Array.isArray(cells)) throw new Error('表格行格式无效，请重新保存源文件。');
+  let line = '';
+  let previousColumn = 0;
+  for (const [column, value] of cells.entries()) {
+    const cell = cellText(value);
+    if (!cell) continue;
+    const tabs = column - previousColumn;
+    if (line.length + tabs + cell.length > assignmentDraftMaterialLimit) throw new Error(materialTooLarge);
+    line += '\t'.repeat(tabs) + cell;
+    previousColumn = column;
+  }
+  return line;
+}
+
+export function assignmentDraftDocumentText(parsed) {
+  if (!Array.isArray(parsed?.blocks)) throw new Error('未读取到出题资料，请重新选择文件。');
   const lines = [];
   let size = 0;
   function append(line) {
     size += line.length + (lines.length ? 1 : 0);
-    if (size > materialLimit) throw new Error(materialTooLarge);
+    if (size > assignmentDraftMaterialLimit) throw new Error(materialTooLarge);
     lines.push(line);
   }
   for (const block of parsed.blocks) {
+    if (block?.kind === 'paragraph') {
+      if (typeof block.text !== 'string') throw new Error('正文格式无效，请重新保存源文件。');
+      const paragraph = block.text.trim();
+      if (paragraph) append(paragraph);
+      continue;
+    }
     if (block?.kind !== 'table' || !Array.isArray(block.rows)) continue;
     let labeled = false;
     for (const row of block.rows) {
-      if (!Array.isArray(row?.cells)) throw new Error('表格行格式无效，请重新保存源文件。');
-      const line = row.cells.map(cellText).join('\t').trimEnd();
-      if (!line.trim()) continue;
+      const line = tableRowText(row?.cells);
+      if (!line) continue;
       if (!labeled && typeof block.sheetName === 'string' && block.sheetName.trim()) {
         append(`工作表 ${cellText(block.sheetName)}`);
         labeled = true;
@@ -69,9 +91,15 @@ export function assignmentDraftTableText(parsed) {
       append(line);
     }
   }
-  if (!lines.length) throw new Error('表格中没有可用于出题的资料。');
+  if (!lines.length) {
+    if (parsed.format === 'pdf') throw new Error('PDF 中没有可用于出题的文字。扫描件请先识别文字，或改用含正文的 DOCX、TXT 文件。');
+    throw new Error('文件中没有可用于出题的资料，请检查正文或表格内容。');
+  }
   return materialText(lines.join('\n'));
 }
+
+// An already-open assignment panel may still request the previous table-only entry point.
+export { assignmentDraftDocumentText as assignmentDraftTableText };
 
 // Overlapping wording does not prove the same facts (sizes, prices or negation
 // can differ), so only identical reference answers are merged. Higher overlap is
