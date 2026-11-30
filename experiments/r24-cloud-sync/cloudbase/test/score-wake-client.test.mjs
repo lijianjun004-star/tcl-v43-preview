@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {checkScoreWakeConnection, createScoreWakeNotifier} from '../score-wake-client.mjs';
+import {checkScoreWakeConnection, createDraftWakeNotifier, createScoreWakeNotifier} from '../score-wake-client.mjs';
 
 const env = {
   R24_REPO_WAKE_ENABLED: 'true', R24_WAKE_CALL_PROOF: '0123456789abcdef'.repeat(4),
@@ -17,7 +17,8 @@ function setup(response, config = env) {
     calls.push({url, init});
     return typeof response === 'function' ? response(init) : Response.json(response);
   }, onDiagnostic: detail => details.push(detail)};
-  return {notify: createScoreWakeNotifier(options), check: () => checkScoreWakeConnection(options), calls, details};
+  return {notify: createScoreWakeNotifier(options), notifyDraft: createDraftWakeNotifier(options),
+    check: () => checkScoreWakeConnection(options), calls, details};
 }
 
 test('new submissions request only the fixed Shanghai helper with an authenticated Event', async t => {
@@ -42,6 +43,20 @@ test('new submissions request only the fixed Shanghai helper with an authenticat
     'X-TC-Region': 'ap-shanghai', 'X-TC-Action': 'Invoke', 'X-TC-Version': '2018-04-16',
     'X-TC-Token': 'test-role-token', Authorization: 'TC3-HMAC-SHA256 Credential=test-role-id/2023-11-14/scf/tc3_request, SignedHeaders=content-type;host, Signature=f8a45bf7a11cbdd614e449ff97a0b123694b7bb3f34441a263a77867f46de24d',
   });
+});
+
+test('draft requests enqueue only their fixed signal and proof with the existing SCF role', async () => {
+  const {notifyDraft, calls} = setup({Response: {RequestId: requestId, Result: receipt}});
+  assert.equal(await notifyDraft({signal: 'submission_saved', prompt: 'synthetic private text'}), true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    FunctionName: 'tcl-r24-score-wake', Namespace: 'default', LogType: 'None', InvocationType: 'Event',
+    ClientContext: JSON.stringify({signal: 'draft_requested', proof: env.R24_WAKE_CALL_PROOF}),
+  });
+  assert.equal(setup({}, {...env, R24_REPO_WAKE_ENABLED: 'false'}).notifyDraft, undefined);
+  const noProof = setup({}, {...env, R24_WAKE_CALL_PROOF: ''});
+  assert.equal(await noProof.notifyDraft(), false);
+  assert.equal(noProof.calls.length, 0);
 });
 
 test('an SCF API request ID alone, runtime errors and malformed receipts cannot acknowledge a wake', async () => {

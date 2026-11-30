@@ -15,14 +15,16 @@ const env = {
   TENCENTCLOUD_SECRETID: 'test-id', TENCENTCLOUD_SECRETKEY: 'test-key', TENCENTCLOUD_SESSIONTOKEN: 'test-session',
 };
 const saved = {signal: 'submission_saved', proof};
+const draft = {signal: 'draft_requested', proof};
 const check = {signal: 'connection_check', proof};
 
-test('only the two authenticated event shapes are accepted', async () => {
+test('only fixed authenticated wake signals are accepted', async () => {
   let calls = 0;
   const fetchImpl = () => { calls++; };
   for (const event of [
     null, [], JSON.stringify(saved), Object.create(saved), {body: saved}, {...saved, extra: 'noise'},
     {proof}, {signal: 'submission_saved'}, {...saved, signal: 'sweep'}, {...check, proof: env.R24_WAKE_CALL_PROOF_SHA256},
+    {...draft, material: 'synthetic'}, {...draft, workflow: 'alternate.yml'}, {...draft, proof: '0'.repeat(48)},
     {...saved, proof: 42}, {...saved, proof: 'x'.repeat(42)}, {...saved, proof: 'x'.repeat(129)}, {...saved, proof: proof + ' '},
   ]) assert.deepEqual(await handleWake(event, {env, fetchImpl}), {ok: false});
   for (const digest of [undefined, '', '1'.repeat(63), 'g'.repeat(64), '0'.repeat(64)]) {
@@ -88,4 +90,13 @@ test('negative and throwing GitHub replies become a fixed retryable SCF function
       return true;
     });
   }
+});
+
+test('authenticated drafts wake the fixed private draft workflow with no job material', async () => {
+  const {calls, fetchImpl} = transport(() => new Response(null, {status: 204}));
+  assert.deepEqual(await handleWake(draft, {env, fetchImpl}), {ok: true, signal: 'draft_requested'});
+  assert.equal(calls.length, 4);
+  assert.deepEqual(JSON.parse(calls[1].opts.body), {repository_ids: [1474053872], permissions: {actions: 'write'}});
+  assert.equal(calls[3].url, 'https://api.github.com/repos/' + repo + '/actions/workflows/r24-private-draft.yml/dispatches');
+  assert.deepEqual(JSON.parse(calls[3].opts.body), {ref: 'main', inputs: {signal: 'draft_requested'}});
 });

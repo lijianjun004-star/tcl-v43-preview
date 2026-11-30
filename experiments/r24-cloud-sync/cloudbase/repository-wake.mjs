@@ -14,7 +14,7 @@ const target = {
 export async function handleWake(event, {env = process.env, fetchImpl = fetch} = {}) {
   if (!event || typeof event !== 'object' || Array.isArray(event) || Object.keys(event).length !== 2 ||
       !Object.hasOwn(event, 'signal') || !Object.hasOwn(event, 'proof') ||
-      !['connection_check', 'submission_saved'].includes(event.signal)) return {ok: false};
+      !['connection_check', 'submission_saved', 'draft_requested'].includes(event.signal)) return {ok: false};
 
   const expected = env.R24_WAKE_CALL_PROOF_SHA256;
   if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/i.test(expected) ||
@@ -25,8 +25,8 @@ export async function handleWake(event, {env = process.env, fetchImpl = fetch} =
 
   if (!env.R24_REPO_WAKE_APP_PRIVATE_KEY && Object.entries(target).every(([key, value]) => env[key] === value)) {
     try {
-      const notify = createRepositoryNotifier({env, fetchImpl, timeoutMs: 20000});
-      if (await notify()) return {ok: true, signal: 'submission_saved'};
+      const notify = createRepositoryNotifier({env, fetchImpl, wakeSignal: event.signal, timeoutMs: 20000});
+      if (await notify()) return {ok: true, signal: event.signal};
     } catch {
       // Suppress transport and credential errors before reporting retryable failure to SCF.
     }

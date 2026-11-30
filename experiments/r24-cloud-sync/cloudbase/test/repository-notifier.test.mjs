@@ -10,7 +10,7 @@ const configuration = {
   R24_REPO_WAKE_APP_ID:'4', R24_REPO_WAKE_INSTALLATION_ID:'24', R24_REPO_WAKE_APP_PRIVATE_KEY:privateKey,
 };
 const target = {private:true,visibility:'private',id:42,full_name:repo,default_branch:'main'};
-function setup(metadata = target, env = configuration, secretResponse) {
+function setup(metadata = target, env = configuration, secretResponse, wakeSignal) {
   const calls = [];
   const fetchImpl = async (url,opts) => {
     calls.push({url,opts});
@@ -19,7 +19,7 @@ function setup(metadata = target, env = configuration, secretResponse) {
     if (opts.method === 'GET') return Response.json(metadata);
     return new Response(null,{status:204});
   };
-  return {notify:createRepositoryNotifier({env, fetchImpl}), calls};
+  return {notify:createRepositoryNotifier({env, fetchImpl, wakeSignal}), calls};
 }
 
 test('wake requires opt-in explicit repository, installation and App identity', () => {
@@ -115,6 +115,19 @@ test('public, different or invalid destinations never receive a workflow dispatc
     assert.equal(await notify(),false);
     assert.equal(calls.length,2);
   }
+});
+
+test('draft dispatch is restricted to main and unknown signals cannot select workflows', async () => {
+  for (const wakeSignal of ['other.yml', 'main', 'connection_check']) {
+    assert.equal(createRepositoryNotifier({env: configuration, wakeSignal}), undefined);
+  }
+  const alternate = {...target, default_branch: 'another-branch'};
+  const draft = setup(alternate, configuration, undefined, 'draft_requested');
+  assert.equal(await draft.notify(), false);
+  assert.equal(draft.calls.length, 2);
+  const scoring = setup(alternate);
+  assert.equal(await scoring.notify(), true);
+  assert.deepEqual(JSON.parse(scoring.calls[2].opts.body), {ref: 'another-branch', inputs: {signal: 'submission_saved'}});
 });
 
 test('enterprise-internal and missing visibility cannot wake a worker', async () => {

@@ -2,7 +2,10 @@ import {sign} from 'node:crypto';
 import {sign as signCloudApi} from '@cloudbase/signature-nodejs';
 
 const api = 'https://api.github.com';
-const workflow = 'r24-private-score-archive.yml';
+const workflows = new Map([
+  ['submission_saved', 'r24-private-score-archive.yml'],
+  ['draft_requested', 'r24-private-draft.yml'],
+]);
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const wakeSecret = 'r24-shanghai-github-wake';
 
@@ -29,10 +32,10 @@ async function readShanghaiKey(env, versionId, fetchImpl, signal) {
   return value.SecretString;
 }
 
-// A workflow_dispatch signal carries no submission data. The private runner pulls
-// eligible work from the committed queue using its own limited database role.
-export function createRepositoryNotifier({env = process.env, fetchImpl = fetch, timeoutMs = 3000} = {}) {
-  if (env.R24_REPO_WAKE_ENABLED !== 'true') return undefined;
+// The private runner claims eligible work after receiving the fixed wake signal.
+export function createRepositoryNotifier({env = process.env, fetchImpl = fetch, timeoutMs = 3000, wakeSignal = 'submission_saved'} = {}) {
+  const workflow = workflows.get(wakeSignal);
+  if (env.R24_REPO_WAKE_ENABLED !== 'true' || !workflow) return undefined;
   const name = env.R24_REPO_WAKE_REPOSITORY;
   const id = env.R24_REPO_WAKE_REPOSITORY_ID;
   const app = env.R24_REPO_WAKE_APP_ID;
@@ -79,9 +82,10 @@ export function createRepositoryNotifier({env = process.env, fetchImpl = fetch, 
     if (metadata.private !== true || metadata.visibility !== 'private' || metadata.id !== Number(id) ||
         metadata.full_name?.toLowerCase() !== name.toLowerCase() ||
         typeof metadata.default_branch !== 'string' || !metadata.default_branch ||
-        metadata.default_branch === 'r24-score-receipts') return false;
+        metadata.default_branch === 'r24-score-receipts' ||
+        (wakeSignal === 'draft_requested' && metadata.default_branch !== 'main')) return false;
     const sent = await request('/repos/' + name + '/actions/workflows/' + workflow + '/dispatches', token, 'POST',
-      {ref:metadata.default_branch, inputs:{signal:'submission_saved'}});
+      {ref:metadata.default_branch, inputs:{signal:wakeSignal}});
     return sent.status === 204;
   };
 }

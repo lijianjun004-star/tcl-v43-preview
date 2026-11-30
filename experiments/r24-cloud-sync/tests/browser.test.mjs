@@ -831,6 +831,194 @@ test('operator can distinguish a gateway failure and a local fallback through ed
   assert.deepEqual(errors, []);
 });
 
+async function openDraftPanel(page) {
+  await page.locator('[data-ops-tab="publish"]').click();
+  const panel = page.locator('#assignmentDraftPanel');
+  await panel.locator(':scope > summary').click();
+  await panel.locator('#assignmentDraftSendNotice').filter({hasText: '发送给 OpenAI'}).waitFor();
+  return panel;
+}
+
+const repositoryQuestion = {question: '送装前要测量什么？', answer: '测量入户通道的净宽。', keyPoints: ['入户通道', '净宽']};
+
+function completedJob(id) {
+  return {id, state: 'completed', requestId: id, model: 'gpt-6.1-terra', source: 'openai_repository',
+    degraded: false, questions: [repositoryQuestion], usage: {prompt_tokens: 51, completion_tokens: 26, total_tokens: 77}};
+}
+
+async function mockRepositoryDrafts(page, submit, lookup) {
+  await page.route('**' + draftPath, route => {
+    assert.ok(route.request().headers().authorization?.startsWith('Bearer '));
+    if (route.request().method() === 'GET') {
+      return route.fulfill({json: {available: true, mode: 'github_openai'}});
+    }
+    return submit(route, route.request().postDataJSON());
+  });
+  await page.route('**' + draftPath + '/jobs/*', route => {
+    assert.equal(route.request().method(), 'GET');
+    assert.ok(route.request().headers().authorization?.startsWith('Bearer '));
+    return lookup(route, new URL(route.request().url()).pathname.split('/').at(-1));
+  });
+}
+
+test('repository draft jobs recover after a disconnect and refresh with one reviewed file submission', {timeout: 55_000}, async t => {
+  let jobId, reads = 0, enqueues = 0;
+  const {server, newPage} = await browserFixture(t, {
+    draftGeneration: {
+      mode: 'github_openai', canGenerate: actor => actor.id === operator.id,
+      jobs: {
+        async enqueue({id, actor, prompt}) {
+          assert.equal(actor.id, operator.id);
+          assert.match(prompt, /请测量入户通道的净宽/);
+          jobId = id;
+          enqueues++;
+          return {id, state: 'queued'};
+        },
+        async read({id, actor}) {
+          assert.equal(id, jobId);
+          assert.equal(actor.id, operator.id);
+          reads++;
+          return reads === 1 ? {id, state: 'running'} : {...completedJob(id), count: 3};
+        },
+      },
+    },
+  });
+  const {page, errors} = await newPage('/sync/', 390);
+  const posts = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === draftPath) posts.push(request.postDataJSON());
+  });
+  await page.route('**' + draftPath + '/jobs/*', route => route.abort('internetdisconnected'), {times: 1});
+  await signIn(page, operator);
+  let panel = await openDraftPanel(page);
+  await page.locator('#assignmentBoard').selectOption('01');
+  await page.locator('#assignmentPlatform').selectOption('京东');
+  await panel.locator('#assignmentDraftCount').selectOption('3');
+  const original = '送装前，请测量门宽。';
+  const reviewed = '送装前，请测量入户通道的净宽。';
+  await panel.locator('#assignmentDraftSourceFile').setInputFiles({name: '送装.txt', mimeType: 'text/plain', buffer: Buffer.from(original)});
+  await waitForFilePreview(page, original);
+  await panel.locator('#assignmentDraftFilePreview').fill(reviewed);
+  assert.equal(posts.length, 0);
+  const generate = panel.locator('#assignmentDraftGenerate');
+  await generate.click();
+  await panel.locator('#assignmentDraftCloudStatus').filter({hasText: '已排队'}).waitFor();
+  await generate.dispatchEvent('click');
+  assert.equal(posts.length, 1);
+  const id = posts[0].clientRequestId;
+  assert.match(id, /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i);
+  assert.deepEqual(posts[0], {material: reviewed, boardId: '01', platform: '京东', count: 3, clientRequestId: id});
+  assert.deepEqual(await page.evaluate(() => Object.entries(sessionStorage)
+    .filter(([k]) => k.startsWith('tcl-r24-draft-job:')).map(([, v]) => JSON.parse(v))),
+    [{id, boardId: '01', platform: '京东', count: 3}]);
+  await panel.locator('#assignmentDraftCloudStatus').filter({hasText: '自动查询同一任务'}).waitFor();
+  await panel.locator('#assignmentDraftCloudStatus').filter({hasText: '正在生成草稿'}).waitFor();
+  await page.reload();
+  panel = await openDraftPanel(page);
+  await panel.locator('#assignmentDraftResumeJob').click();
+  await panel.locator('#assignmentDraftCloudStatus').filter({hasText: '已完成'}).waitFor();
+  await panel.locator('#assignmentDraftOrigin').filter({hasText: 'OpenAI · gpt-6.1-terra'}).waitFor();
+  assert.ok((await panel.locator('#assignmentDraftOrigin').innerText()).includes(id));
+  assert.equal(await panel.locator('#assignmentDraftCount').inputValue(), '3');
+  assert.equal(await page.locator('#assignmentPlatform').inputValue(), '京东');
+  assert.equal(await panel.locator('[data-draft-field="question"]').inputValue(), repositoryQuestion.question);
+  assert.equal((await page.locator('#assignmentExcelPreview').innerText()).trim(), '');
+  await panel.locator('[data-draft-field="answer"]').fill('请先量好入户通道。');
+  await panel.locator('#assignmentDraftConfirm').click();
+  await page.locator('#assignmentExcelPreview').filter({hasText: '请先量好入户通道。'}).waitFor();
+  assert.equal(posts.length, 1);
+  assert.equal(server.requests.filter(r => r.method === 'POST' && r.path.endsWith('/assignments')).length, 0);
+  assert.equal(enqueues, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('repository draft jobs isolate changed material, failed jobs and signed-out operators', {timeout: 60_000}, async t => {
+  const {newPage} = await browserFixture(t);
+  const {page, errors} = await newPage();
+  const posts = [];
+  const receivedLookup = Promise.withResolvers();
+  const releaseLookup = Promise.withResolvers();
+  t.after(() => releaseLookup.resolve());
+  await mockRepositoryDrafts(page, (route, body) => {
+    posts.push(body);
+    if (posts.length === 1) return route.abort('connectionreset'); // The service accepted it; its receipt was lost.
+    if (posts.length === 3) return route.fulfill({status: 429, json: {errorCode: 'AI_DRAFT_LIMIT'}});
+    return route.fulfill({status: 202, json: {id: body.clientRequestId, state: 'queued'}});
+  }, async (route, id) => {
+    if (id === posts[0].clientRequestId) {
+      receivedLookup.resolve();
+      await releaseLookup.promise;
+      return route.fulfill({json: completedJob(id)});
+    }
+    return route.fulfill({json: {id, state: 'failed', code: 'AI_DRAFT_RUN_TIMEOUT'}});
+  });
+  await signIn(page, operator);
+  const panel = await openDraftPanel(page);
+  const generate = panel.locator('#assignmentDraftGenerate');
+  const status = panel.locator('#assignmentDraftCloudStatus');
+  await panel.locator('#assignmentDraftSourceMode').selectOption('text');
+  const material = panel.locator('#assignmentDraftSourceText');
+  await material.fill('第一份材料：请提前联系配送员。');
+  await generate.click();
+  await status.filter({hasText: '查询同一任务'}).waitFor();
+  await receivedLookup.promise;
+  await material.fill('第二份材料：请确认门宽。');
+  releaseLookup.resolve();
+  await status.filter({hasText: '已停止查看上次任务'}).waitFor();
+  await generate.click();
+  await status.filter({hasText: 'AI_DRAFT_RUN_TIMEOUT'}).waitFor();
+  assert.notEqual(posts[0].clientRequestId, posts[1].clientRequestId);
+  assert.equal(await panel.locator('[data-assignment-draft-row]').count(), 0);
+  assert.ok(await generate.isEnabled());
+  await generate.click();
+  await status.filter({hasText: '今天的一键出题次数已用完'}).waitFor();
+  await generate.click();
+  await status.filter({hasText: '已排队'}).waitFor();
+  await page.locator('#switchIdentity').click();
+  await autoEnter(page, 'operator', '独立出题运营');
+  const secondPanel = await openDraftPanel(page);
+  assert.equal(await secondPanel.locator('#assignmentDraftResumeJob').isVisible(), false);
+  assert.equal(await secondPanel.locator('[data-assignment-draft-row]').count(), 0);
+  assert.equal(posts.length, 4);
+  assert.deepEqual(errors, []);
+});
+
+test('repository draft can safely resubmit the same UUID after a missing enqueue receipt', {timeout: 55_000}, async t => {
+  const {newPage} = await browserFixture(t);
+  const {page, errors} = await newPage();
+  const posts = [];
+  let reads = 0;
+  await mockRepositoryDrafts(page, (route, body) => {
+    posts.push(body);
+    if (posts.length === 1) return route.fulfill({status: 202, contentType: 'application/json', body: '{'});
+    // A previously accepted request can already have finished by the time its retry arrives.
+    return route.fulfill({status: 202, json: {id: body.clientRequestId, state: 'completed'}});
+  }, (route, id) => {
+    reads++;
+    if (reads === 1) return route.fulfill({status: 200, contentType: 'application/json', body: '{'});
+    return posts.length === 1 ? route.fulfill({status: 404, json: {errorCode: 'AI_DRAFT_JOB_NOT_FOUND'}})
+      : route.fulfill({json: completedJob(id)});
+  });
+  await signIn(page, operator);
+  const panel = await openDraftPanel(page);
+  await panel.locator('#assignmentDraftSourceMode').selectOption('text');
+  await panel.locator('#assignmentDraftSourceText').fill('确认送装通道后再预约。');
+  const generate = panel.locator('#assignmentDraftGenerate');
+  await generate.click();
+  await panel.locator('#assignmentDraftCloudStatus').filter({hasText: '提交回执尚未确认'}).waitFor();
+  const retry = panel.getByRole('button', {name: '重试提交同一任务'});
+  await retry.waitFor({timeout: 40_000});
+  assert.equal(reads, 4);
+  assert.equal(posts.length, 1);
+  assert.equal(await generate.isEnabled(), false);
+  await retry.click();
+  await panel.locator('#assignmentDraftCloudStatus').filter({hasText: '已完成'}).waitFor();
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[0], posts[1]);
+  assert.equal(reads, 5);
+  assert.deepEqual(errors, []);
+});
+
 test('a new browser requires a valid code and a different role on a bound browser requires explicit confirmation', { timeout: 45_000 }, async t => {
   const { server, newPage } = await browserFixture(t);
   const primary = await newPage();
@@ -891,7 +1079,7 @@ test('a new browser requires a valid code and a different role on a bound browse
 test('login validates the 28-character R24 format and normalizes real clipboard paste', { timeout: 45_000 }, async t => {
   const { server, newPage } = await browserFixture(t);
   const { page, context, errors } = await newPage();
-  const shortVersion = 'R24-20261124.13-shared.3';
+  const shortVersion = 'R24-20261124.13-shared.4';
   const mode = page.locator('#modeText');
   const field = page.locator('#syncActivationCode');
   const submit = page.locator('#syncLoginForm button[type="submit"]');

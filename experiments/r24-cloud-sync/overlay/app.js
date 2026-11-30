@@ -5,11 +5,11 @@ import { createLocalWhisper } from './whisper-bridge.mjs';
 import { createLocalParaformer } from './paraformer-bridge.mjs';
 import { parseDocumentFile } from './lib/parser.js?v=r24-sync-v2-20261124.13-shared.3';
 import { extractQA, detectReviewConflicts } from './lib/qa-import.js';
-import { assignmentDraftPanelHtml, bindAssignmentDraftPanel } from './assignment-draft-panel.mjs?v=r24-sync-v2-20261124.13-shared.3';
+import { assignmentDraftPanelHtml, bindAssignmentDraftPanel } from './assignment-draft-panel.mjs?v=r24-sync-v2-20261124.13-shared.4';
 import {validateExcelQuestions,assertExcelOneRowPerQuestion,makeAssignment,isAssigned,questionsForAssignment,toExchangePackage,verifyAssignment,toReceipt,verifyReceipt,verifyAssignmentSnapshot,assertExcelExtractionComplete,isReceiptLate} from './assignment-excel.mjs';
 
 import { evaluationInputKey, evaluationFailure, validEvaluation, evaluationResultHtml, evaluationReadbackHtml, isRepositoryReviewPending, repositoryReviewLabel } from './assignment-evaluation.mjs?v=r24-sync-v2-20261124.13-shared.1';
-import { createAssignmentSync, normalizeDeviceCode } from './assignment-sync.mjs?v=r24-sync-v2-20261124.13-shared.1';
+import { createAssignmentSync, normalizeDeviceCode } from './assignment-sync.mjs?v=r24-sync-v2-20261124.13-shared.4';
 
 const STORE_NAME='tcl-specialty-r24-paraformer-excel-qa-v1';
 let pendingEvaluation=null,reviewEvaluationError=null;
@@ -1929,6 +1929,14 @@ function operatorHome(){
    isCurrent:()=>syncMember()===draftMember,
    getAvailability:assignmentSync.getDraftAvailability,
    generate:assignmentSync.generateDraft,
+   getJob:assignmentSync.getDraftJob,
+   jobStorageKey:'tcl-r24-draft-job:'+encodeURIComponent(assignmentSync.storageScope)+':'+encodeURIComponent(draftMember.id),
+   restoreScope:({boardId,platform})=>{
+    const saved=BOARDS.find(b=>b.id===boardId);
+    if(!saved?.platforms.includes(platform))return false;
+    board.value=boardId;fill();plat.value=platform;
+    return true;
+   },
   }:null,
   invalidate:()=>{if(assignmentPreview?.source==='ai')invalidateAssignmentPreview('草稿已修改，请重新确认');},
   confirm:confirmAssignmentDraft,

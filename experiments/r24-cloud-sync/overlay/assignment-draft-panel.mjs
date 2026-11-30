@@ -1,4 +1,4 @@
-import {aiModelLabel} from './ai-model-label.mjs?v=r24-sync-v2-20261124.13-shared.1';
+import {draftModelLabel} from './ai-model-label.mjs?v=r24-sync-v2-20261124.13-shared.4';
 import {
   assignmentDraftDocumentText,
   assignmentDraftMaterialLimit,
@@ -11,6 +11,9 @@ import {
 const draftErrorHints = {
   AI_DRAFT_UNAVAILABLE: '当前账号暂无法使用一键出题。',
   HUNYUAN_TOKEN_QUOTA_EXCEEDED: '上海试点的腾讯云模型额度已用完，请联系管理员补充额度。可继续用 Excel 发布作业。',
+  AI_DRAFT_QUEUE_TIMEOUT: '任务排队超时，未取得草稿。',
+  AI_DRAFT_RUN_TIMEOUT: '模型生成超时，未取得草稿。',
+  DRAFT_MODEL_ERROR: 'OpenAI 未能生成草稿。',
   AI_DRAFT_LIMIT: '今天的一键出题次数已用完。',
   AI_DRAFT_QUOTA_UNAVAILABLE: '暂时无法核实出题额度，请稍后重试。',
   AI_DRAFT_INPUT_INVALID: '请检查资料格式，最多可填写 20,000 字。',
@@ -37,7 +40,7 @@ function draftErrorHint(code) {
 function draftDiagnostics({requestId, retryCount, errorCode}) {
   const details = [];
   if (errorCode === 'HUNYUAN_TOKEN_QUOTA_EXCEEDED' ||
-      /^(?:AI_DRAFT|GATEWAY|INVALID_AI|RATE|CLIENT)_[A-Z0-9_]{1,45}$/u.test(errorCode)) details.push(errorCode);
+      /^(?:AI_DRAFT|DRAFT_MODEL|GATEWAY|INVALID_AI|RATE|CLIENT)_[A-Z0-9_]{1,45}$/u.test(errorCode)) details.push(errorCode);
   if (retryCount === 1) details.push('已重试 1 次');
   if (typeof requestId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(requestId)) {
     details.push('请求编号 ' + requestId);
@@ -75,10 +78,11 @@ export function assignmentDraftPanelHtml() {
     </div>
     <p id="assignmentDraftMaterialCount" class="scene-tip" hidden></p>
     <div id="assignmentDraftCloudControls" hidden>
-      <p class="hub-task-tip">点「AI 一键出题」只会发送当前资料文字。请先删去姓名、电话、地址等个人信息。</p>
+      <p id="assignmentDraftSendNotice" class="hub-task-tip">点「AI 一键出题」只会发送当前资料文字。请先删去姓名、电话、地址等个人信息。</p>
       <button type="button" class="btn dark" id="assignmentDraftGenerate" aria-describedby="assignmentDraftCloudStatus">AI 一键出题</button>
     </div>
     <p class="scene-tip" id="assignmentDraftCloudStatus" role="status" hidden></p>
+    <button type="button" class="btn soft small" id="assignmentDraftResumeJob" hidden>查看上次出题任务</button>
     <button type="button" class="btn soft small" id="assignmentDraftRetryAccess" hidden>重试检查云端出题</button>
     <div id="assignmentDraftReviewFields" hidden>
       <p class="scene-tip" id="assignmentDraftOrigin" role="status" tabindex="-1"></p>
@@ -135,6 +139,36 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
   const generateButton = find('Generate');
   const retryButton = find('RetryAccess');
 
+  const resumeButton = find('ResumeJob');
+  let repositoryMode = false;
+  let savedJob = readSavedJob();
+  let activeJob;
+  let pollTimer;
+
+  function readSavedJob() {
+    if (!cloud) return;
+    try {
+      const job = JSON.parse(sessionStorage.getItem(cloud.jobStorageKey));
+      if (/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu.test(job?.id)
+        && typeof job.boardId === 'string' && typeof job.platform === 'string'
+        && [3, 5, 7, 10, 15].includes(job.count)) {
+        return {id: job.id, boardId: job.boardId, platform: job.platform, count: job.count};
+      }
+    } catch { /* Keep the current page usable when browser storage is unavailable. */ }
+  }
+
+  function saveJob(job) {
+    savedJob = job;
+    try {
+      if (job) {
+        const {id, boardId, platform, count} = job;
+        sessionStorage.setItem(cloud.jobStorageKey, JSON.stringify({id, boardId, platform, count}));
+      } else {
+        sessionStorage.removeItem(cloud.jobStorageKey);
+      }
+    } catch { /* The current page can still follow the job in memory. */ }
+  }
+
   let rows = [];
   let origin = '手动导入草稿';
   let generatedScope;
@@ -154,7 +188,15 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
 
   function draftChanged() {
     draftRevision++;
-    if (generating) setCloudStatus('资料、范围或草稿已更改，本次生成结果将舍弃。');
+    if (savedJob) {
+      const following = !!activeJob;
+      saveJob(null);
+      activeJob = undefined;
+      clearTimeout(pollTimer);
+      resumeButton.hidden = true;
+      syncSourceControls();
+      setCloudStatus(following ? '资料、范围或草稿已更改，已停止查看上次任务。' : '');
+    } else if (generating) setCloudStatus('资料、范围或草稿已更改，本次生成结果将舍弃。');
     else if (cloudAvailable) setCloudStatus('');
   }
 
@@ -182,7 +224,7 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
     materialCount.textContent = tooLong
       ? `已超出 ${(length - assignmentDraftMaterialLimit).toLocaleString('zh-CN')} 字，请删减资料后再出题。`
       : `${length.toLocaleString('zh-CN')} / ${assignmentDraftMaterialLimit.toLocaleString('zh-CN')} 字`;
-    generateButton.disabled = generating || !ready;
+    generateButton.disabled = generating || !!activeJob || !!savedJob?.canResubmit || !ready;
     buildButton.disabled = !ready;
   }
 
@@ -273,10 +315,19 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
     try {
       const available = await cloud.getAvailability();
       if (!isCurrentCloud()) return;
-      cloudAvailable = available === true;
+      cloudAvailable = available === true || available?.available === true;
+      repositoryMode = cloudAvailable && available.mode === 'github_openai';
+      if (repositoryMode) {
+        find('SendNotice').textContent = '点「AI 一键出题」会将核对后的资料文字发送给 OpenAI。请先删去姓名、电话、地址等个人信息。';
+      }
       cloudControls.hidden = !cloudAvailable;
       if (!cloudAvailable) manual.open = true;
-      setCloudStatus(cloudAvailable ? '' : '当前账号暂无法使用云端出题，可继续手动整理指令。');
+      if (repositoryMode && savedJob) {
+        resumeButton.hidden = false;
+        setCloudStatus('有上次提交的出题任务，可继续查看进度或结果。');
+      } else {
+        setCloudStatus(cloudAvailable ? '' : '当前账号暂无法使用云端出题，可继续手动整理指令。');
+      }
     } catch {
       if (!isCurrentCloud()) return;
       setCloudStatus('暂时无法确认云端出题服务。可以重试检查或继续手动整理指令。');
@@ -293,54 +344,184 @@ export function bindAssignmentDraftPanel({ panel, parseDocumentFile, getAssignme
     if (panel.open) void checkCloudAccess();
   }
 
+  function receiveDraft(generated, scope) {
+    let repeated;
+    const fallback = generated?.source === 'fallback' && generated.degraded === true;
+    const modelLabel = draftModelLabel(generated);
+    try {
+      if (!fallback && !modelLabel) throw new Error();
+      if (fallback && !generated.errorCode) throw new Error();
+      const questions = readAssignmentDraftResponse(JSON.stringify({questions: generated.questions}));
+      if (questions.some(row => !row.keyPoints.length)) throw new Error();
+      repeated = reviewRepeatedDraftQuestions(questions);
+      rows = repeated.questions;
+    } catch {
+      throw Object.assign(new Error('云端草稿格式有误'), {
+        code: 'INVALID_AI_JSON', requestId: generated?.requestId, retryCount: generated?.retryCount,
+      });
+    }
+    origin = fallback ? '本地兜底草稿' : 'AI 出题草稿 · ' + modelLabel;
+    generatedScope = scope;
+    const reason = fallback ? '。' + draftErrorHint(generated.errorCode) : '';
+    originNote.textContent = origin + reason + draftDiagnostics(generated);
+    renderDraftRows();
+    draftStatus.textContent = `共 ${rows.length} 道草稿题，请核对后确认用于本次作业。` + repeatedDraftNote(repeated);
+    const success = repositoryMode ? '出题任务已完成，可在下方编辑草稿。' : '草稿已生成，可在下方编辑。';
+    setCloudStatus(fallback ? '已启用兜底，请在下方核对资料和题目。' : success);
+  }
+
+  function showFailure(error) {
+    if (error?.code === 'AI_DRAFT_UNAVAILABLE') {
+      cloudAvailable = false;
+      cloudControls.hidden = true;
+      manual.open = true;
+    }
+    const code = error?.code;
+    const previous = rows.length ? '下方保留了上一次的草稿。' : '';
+    setCloudStatus(draftErrorHint(code) + previous + '也可以手动整理指令。' +
+      draftDiagnostics({errorCode: code, requestId: error?.requestId, retryCount: error?.retryCount}));
+  }
+
+  function following(job) {
+    return activeJob === job && isCurrentCloud();
+  }
+
+  function finishJob(job, keep = false) {
+    if (!following(job)) return;
+    activeJob = undefined;
+    if (!keep) saveJob(null);
+    syncSourceControls();
+  }
+
+  function transient(error) {
+    if (error?.code === 'INVALID_AI_JSON' || error?.code === 'AI_DRAFT_LIMIT') return false;
+    return ['CLIENT_TIMEOUT', 'CLIENT_NETWORK_ERROR', 'CLIENT_RESPONSE_UNREADABLE', 'CLIENT_JOB_UNCONFIRMED'].includes(error?.code)
+      || error?.status === 408 || error?.status === 429 || error?.status >= 500;
+  }
+
+  function schedulePoll(job, delay) {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => { if (following(job)) void pollJob(job); }, delay);
+  }
+
+  function jobResult(job, result) {
+    if (result?.id !== job.id || !['queued', 'running', 'completed', 'failed'].includes(result.state)) {
+      throw Object.assign(new Error('未确认任务状态'), {code: 'CLIENT_JOB_UNCONFIRMED', requestId: job.id});
+    }
+    if (result.state === 'queued' || result.state === 'running') {
+      setCloudStatus(result.state === 'queued' ? '任务已排队，正在等待生成草稿…' : 'OpenAI 正在生成草稿…');
+      schedulePoll(job, 3000);
+      return;
+    }
+    if (result.state === 'failed') {
+      showFailure({code: result.code, requestId: job.id});
+      finishJob(job);
+      return;
+    }
+    if (result.source !== 'openai_repository' || result.requestId !== job.id || result.degraded !== false ||
+        result.model !== 'gpt-6.1-terra') {
+      throw Object.assign(new Error('未确认出题结果'), {code: 'INVALID_AI_JSON', requestId: job.id});
+    }
+    receiveDraft(result, getAssignmentScope());
+    // Keep just the lookup details until the operator edits or confirms the draft.
+    finishJob(job, true);
+  }
+
+  async function pollJob(job) {
+    try {
+      const result = await cloud.getJob(job.id);
+      if (!following(job)) return;
+      jobResult(job, result);
+      job.readErrors = 0;
+      job.canResubmit = false;
+    } catch (error) {
+      if (!following(job)) return;
+      job.readErrors = (job.readErrors || 0) + 1;
+      if (transient(error) || (error?.status === 404 && job.readErrors <= 3)) {
+        setCloudStatus('暂时未能读取任务，稍后会自动查询同一任务。');
+        schedulePoll(job, Math.min(30000, 1500 * 2 ** Math.min(job.readErrors, 5)));
+      } else if (error?.status === 404) {
+        finishJob(job, true);
+        resumeButton.hidden = false;
+        resumeButton.textContent = job.canResubmit ? '重试提交同一任务' : '重新查询上次任务';
+        setCloudStatus('暂未查到上次出题任务。');
+      } else {
+        showFailure(error);
+        finishJob(job);
+      }
+    }
+  }
+
+  async function submitJob(job) {
+    setCloudStatus('正在提交出题任务…');
+    try {
+      const {boardId, platform, count} = job;
+      const result = await cloud.generate({material: selectedMaterial().trim(), boardId, platform, count, clientRequestId: job.id});
+      if (!following(job)) return;
+      job.canResubmit = false;
+      // Enqueue replies contain only the ID and state, including idempotent replays.
+      if (result?.id === job.id && ['completed', 'failed'].includes(result.state)) {
+        void pollJob(job);
+      } else {
+        jobResult(job, result);
+      }
+    } catch (error) {
+      if (!following(job)) return;
+      if (transient(error)) {
+        job.canResubmit = true;
+        setCloudStatus('提交回执尚未确认，正在查询同一任务。');
+        schedulePoll(job, 1000);
+      } else {
+        showFailure(error);
+        finishJob(job);
+      }
+    }
+  }
+
+  resumeButton.addEventListener('click', () => {
+    if (!repositoryMode || !isCurrentCloud() || activeJob || !savedJob) return;
+    if (!cloud.restoreScope(savedJob)) {
+      saveJob(null);
+      resumeButton.hidden = true;
+      setCloudStatus('上次任务的板块或平台已变更，请重新选定范围。');
+      return;
+    }
+    count.value = String(savedJob.count);
+    activeJob = savedJob;
+    resumeButton.hidden = true;
+    syncSourceControls();
+    if (activeJob.canResubmit) {
+      void submitJob(activeJob);
+    } else {
+      setCloudStatus('正在查询上次出题任务…');
+      void pollJob(activeJob);
+    }
+  });
+
   generateButton.addEventListener('click', async () => {
     if (!cloudAvailable || !isCurrentCloud() || generateButton.disabled) return;
     const revision = draftRevision;
     const scope = getAssignmentScope();
-    const desiredCount = Number(count.value);
+    const request = {material: selectedMaterial().trim(), boardId: scope.boardId, platform: scope.platform, count: Number(count.value)};
+    invalidate();
+    if (repositoryMode) {
+      const job = {id: crypto.randomUUID(), boardId: scope.boardId, platform: scope.platform, count: request.count};
+      activeJob = job;
+      saveJob(job);
+      resumeButton.hidden = true;
+      syncSourceControls();
+      void submitJob(job);
+      return;
+    }
     const isCurrent = () => isCurrentCloud() && revision === draftRevision && sameScope(scope);
     generating = true;
-    generateButton.disabled = true;
-    setCloudStatus('');
-    let repeated = {merged: 0, repeated: [], similar: []};
+    syncSourceControls();
+    setCloudStatus('正在生成草稿，请稍候…');
     try {
-      const source = selectedMaterial().trim();
-      invalidate();
-      setCloudStatus('正在生成草稿，请稍候…');
-      const generated = await cloud.generate({ material: source, boardId: scope.boardId, platform: scope.platform, count: desiredCount });
-      if (!isCurrent()) return;
-      const fallback = generated?.source === 'fallback' && generated.degraded === true;
-      const modelLabel = aiModelLabel(generated);
-      try {
-        if (!fallback && !modelLabel) throw new Error();
-        if (fallback && !generated.errorCode) throw new Error();
-        const questions = readAssignmentDraftResponse(JSON.stringify({questions: generated.questions}));
-        if (questions.some(row => !row.keyPoints.length)) throw new Error();
-        repeated = reviewRepeatedDraftQuestions(questions);
-        rows = repeated.questions;
-      } catch {
-        throw Object.assign(new Error('云端草稿格式有误'), {
-          code: 'INVALID_AI_JSON', requestId: generated?.requestId, retryCount: generated?.retryCount,
-        });
-      }
-      origin = fallback ? '本地兜底草稿' : 'AI 出题草稿 · ' + modelLabel;
-      generatedScope = scope;
-      const reason = fallback ? '。' + draftErrorHint(generated.errorCode) : '';
-      originNote.textContent = origin + reason + draftDiagnostics(generated);
-      renderDraftRows();
-      draftStatus.textContent = `共 ${rows.length} 道草稿题，请核对后确认用于本次作业。` + repeatedDraftNote(repeated);
-      setCloudStatus(fallback ? '已启用兜底，请在下方核对资料和题目。' : '草稿已生成，可在下方编辑。');
+      const generated = await cloud.generate(request);
+      if (isCurrent()) receiveDraft(generated, scope);
     } catch (error) {
-      if (!isCurrent()) return;
-      if (error?.code === 'AI_DRAFT_UNAVAILABLE') {
-        cloudAvailable = false;
-        cloudControls.hidden = true;
-        manual.open = true;
-      }
-      const code = error?.code;
-      const previous = rows.length ? '下方保留了上一次的草稿。' : '';
-      setCloudStatus(draftErrorHint(code) + previous + '也可以手动整理指令。' +
-        draftDiagnostics({errorCode: code, requestId: error?.requestId, retryCount: error?.retryCount}));
+      if (isCurrent()) showFailure(error);
     } finally {
       generating = false;
       syncSourceControls();

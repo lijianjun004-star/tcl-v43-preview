@@ -1,3 +1,5 @@
+import {createRepositoryDraftQueue} from './draft-queue.mjs';
+
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const PILOT_PREFIX = /^tcl_r24_sync_[a-z0-9_]{1,22}$/u;
 // Limits above 20 need schema-ai-drafts-limit.sql on the pilot database.
@@ -42,10 +44,12 @@ export function createCloudBaseEvaluationGeneration({client, db, prefix, env = p
   };
 }
 
-export function createCloudBaseDraftGeneration({client, db, prefix, env = process.env}) {
+export function createCloudBaseDraftGeneration({client, db, prefix, notifyDraft, env = process.env}) {
+  const mode = env.TCL_R24_DRAFT_PROVIDER || '';
+  if (mode && mode !== 'github_openai') return undefined;
   const reserveQuota = sharedReservation(db, prefix, env, 'AI_DRAFT');
   const rawOperatorIds = env.TCL_R24_SYNC_AI_OPERATOR_IDS;
-  if (env.TCL_R24_SYNC_AI_ENABLED !== 'true' || typeof client?.generate !== 'function' ||
+  if (env.TCL_R24_SYNC_AI_ENABLED !== 'true' || (!mode && typeof client?.generate !== 'function') ||
       !reserveQuota || typeof rawOperatorIds !== 'string') return undefined;
 
   // "*" alone opens generation to every active operator; otherwise list exact IDs.
@@ -58,6 +62,12 @@ export function createCloudBaseDraftGeneration({client, db, prefix, env = proces
     return principal?.active === true && principal.role === 'operator' &&
       typeof principal.id === 'string' && ACCOUNT_ID.test(principal.id) &&
       (allOperators || allowedOperators.has(principal.id));
+  }
+
+  if (mode === 'github_openai') {
+    const dailyLimit = Number(env.TCL_R24_SYNC_AI_DAILY_LIMIT) || null;
+    const jobs = createRepositoryDraftQueue({postgres: db, prefix, dailyLimit, notify: notifyDraft});
+    return {mode, canGenerate, jobs, source: 'openai_repository', model: 'gpt-6.1-terra'};
   }
 
   async function generate(principal, prompt) {

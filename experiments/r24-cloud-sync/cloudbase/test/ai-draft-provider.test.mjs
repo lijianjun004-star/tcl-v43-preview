@@ -93,6 +93,33 @@ test('an unset or empty daily limit sends requests without reserving quota', asy
   }
 });
 
+test('repository mode uses the pilot operator grant and the selected database without a model client', async () => {
+  const id = '48752c83-b82b-44df-b6aa-01da28e14884';
+  const actor = {...operator, teamId: 'fixture-team'};
+  const calls = [];
+  const db = {rpc: async (name, args) => {
+    calls.push([name, args]);
+    return {data: [{value: {id, state: 'queued', created: true}}]};
+  }};
+  const env = {...enabled, TCL_R24_DRAFT_PROVIDER: 'github_openai'};
+  const generation = createCloudBaseDraftGeneration({db, prefix, env, notifyDraft: () => calls.push('wake')});
+  assert.equal(generation.mode, 'github_openai');
+  assert.equal(generation.model, 'gpt-6.1-terra');
+  assert.equal(generation.canGenerate(actor), true);
+  assert.equal(generation.canGenerate({...actor, id: 'other-operator'}), false);
+  assert.equal(generation.canGenerate({...actor, active: false}), false);
+  assert.equal(generation.canGenerate({...actor, role: 'anchor'}), false);
+  assert.equal(generation.generate, undefined);
+  assert.deepEqual(await generation.jobs.enqueue({id, actor, prompt, count: 1}), {id, state: 'queued'});
+  assert.deepEqual(calls, [[prefix + '_draft_enqueue', {
+    p_id: id, p_team: actor.teamId, p_owner: actor.id, p_prompt: prompt, p_count: 1, p_daily_limit: 5,
+  }], 'wake']);
+  for (const patch of [
+    {TCL_R24_SYNC_AI_ENABLED: 'false'}, {TCL_R24_SYNC_AI_DAILY_LIMIT: 'bad'},
+    {TCL_R24_DRAFT_PROVIDER: 'unknown'},
+  ]) assert.equal(createCloudBaseDraftGeneration({db, prefix, env: {...env, ...patch}}), undefined);
+});
+
 test('a numeric daily limit above 20 is passed to the quota store unchanged', async () => {
   for (const value of ['21', '500', '10000']) {
     const {generation, calls} = setup({env: {...enabled, TCL_R24_SYNC_AI_DAILY_LIMIT: value}});
