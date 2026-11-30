@@ -88,7 +88,7 @@ export function startDraftCall(model) {
 export function finishDraftCall(audit, body, status, log) {
   const { start, ...fields } = audit;
   const degraded = body.degraded === true;
-  const source = body.source || 'none';
+  const source = body.source || audit.source || 'none';
   const errorCode = body.errorCode || body.error?.code;
   const result = { ...body, requestId: audit.requestId, retryCount: audit.retryCount, degraded, source };
   if (errorCode) Object.assign(result, {errorCode, errorMessage: body.errorMessage || body.error?.message});
@@ -106,6 +106,21 @@ function gatewayQuestions(result, context) {
       ![0, 1].includes(result.retryCount)) throw new Error('Unexpected gateway result');
   const rows = readAssignmentDraftResponse(JSON.stringify({questions: result.questions}));
   return checkedQuestions(rows, context);
+}
+
+export function completedRepositoryDraft(job) {
+  if (job.model !== 'gpt-6.1-terra' || !Number.isInteger(job.count) || job.count < 1 || job.count > 15 ||
+      !Array.isArray(job.questions) || job.questions.length > job.count) throw new Error('Invalid draft receipt');
+  const questions = readAssignmentDraftResponse(JSON.stringify({questions: job.questions}));
+  if (questions.some(({keyPoints}) => keyPoints.length < 1 || keyPoints.length > 5)) throw new Error('Invalid scoring points');
+  const usage = {};
+  for (const key of ['prompt_tokens', 'completion_tokens', 'total_tokens']) {
+    const value = job.usage?.[key];
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error('Invalid usage');
+    usage[key] = value;
+  }
+  return {id: job.id, state: 'completed', questions, source: 'openai_repository', model: job.model,
+    degraded: false, usage, requestId: job.id};
 }
 
 export async function generateAssignmentDraft({draftGeneration, principal, prompt, material, context, audit}) {

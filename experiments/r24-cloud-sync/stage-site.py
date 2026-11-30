@@ -10,9 +10,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 BASE_PIN = "ce897151ee99aeed5b9b946c27119b3a6b9f74ab372903b147b68a7a0e2556e1"
-VERSION = "r24-paraformer-excel-cloud-sync-v2-20261124.13-shared.3"
-SHORT_VERSION = "R24-20261124.13-shared.3"
-ASSET_REVISION = "r24-sync-v2-20261124.13-shared.3"
+VERSION = "r24-paraformer-excel-cloud-sync-v2-20261124.13-shared.4"
+SHORT_VERSION = "R24-20261124.13-shared.4"
+ASSET_REVISION = "r24-sync-v2-20261124.13-shared.4"
 
 
 def digest(path):
@@ -24,7 +24,7 @@ def update_document_parser(parser_path):
     # Enable the pilot XLSX option and load its corrected PDF reader.
     source = parser_path.read_text(encoding="utf-8")
     replacements = (
-        ("from './pdf.js';", f"from './pdf.js?v={ASSET_REVISION}';"),
+        ("from './pdf.js';", "from './pdf.js?v=r24-sync-v2-20261124.13-shared.3';"),
         ("import { readZipEntries } from './zip.js';",
          "import { ZIP_LIMITS, readZipEntries } from './zip.js';"),
         ("export async function parseXlsxBuffer(buffer, fileName) {\n"

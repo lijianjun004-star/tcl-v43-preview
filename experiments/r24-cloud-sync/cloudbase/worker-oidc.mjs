@@ -5,7 +5,6 @@ import {createRemoteJWKSet, customFetch, jwtVerify} from 'jose';
 const issuer = 'https://token.actions.githubusercontent.com';
 const repository = 'lijianjun004-star/tcl-r24-score-archive';
 const ref = 'refs/heads/main';
-const audience = 'r24-sh-score-main-v1';
 
 class WorkerVerificationError extends Error {}
 
@@ -26,7 +25,16 @@ export function oidcFailureReason(error) {
   }
 }
 
-export function createGitHubWorkerVerifier({fetchImpl = createIssuerFetch()} = {}) {
+export function createGitHubWorkerVerifier(options) {
+  return createVerifier('r24-sh-score-main-v1', 'r24-private-score-archive.yml', options);
+}
+
+export function createGitHubDraftWorkerVerifier(options) {
+  return createVerifier('r24-sh-draft-main-v1', 'r24-private-draft.yml', options);
+}
+
+function createVerifier(audience, workflow, {fetchImpl = createIssuerFetch()} = {}) {
+  const workflowRef = repository + '/.github/workflows/' + workflow + '@' + ref;
   // Some SCF Node 20 runtimes omit the global WebCrypto binding used by jose.
   if (!globalThis.crypto?.subtle) {
     Object.defineProperty(globalThis, 'crypto', {value: webcrypto, configurable: true});
@@ -50,7 +58,9 @@ export function createGitHubWorkerVerifier({fetchImpl = createIssuerFetch()} = {
     });
     if (payload.aud !== audience || payload.repository !== repository || payload.repository_id !== '1474053872' ||
         payload.repository_visibility !== 'private' || payload.ref !== ref ||
-        payload.workflow_ref !== repository + '/.github/workflows/r24-private-score-archive.yml@' + ref ||
+        payload.workflow_ref !== workflowRef ||
+        (workflow === 'r24-private-draft.yml' && payload.job_workflow_ref !== undefined &&
+          payload.job_workflow_ref !== workflowRef) ||
         typeof payload.sha !== 'string' || !/^[a-f0-9]{40}$/.test(payload.sha) ||
         payload.workflow_sha !== payload.sha || payload.run_attempt !== '1' ||
         !['schedule', 'workflow_dispatch'].includes(payload.event_name) ||

@@ -11,7 +11,7 @@ const diagnosticCodes = new Set([
   'ResourceNotFound.Namespace', 'RequestLimitExceeded', 'LimitExceeded', 'InternalError',
 ]);
 
-async function invokeScoreWake(signal, env, fetchImpl, onDiagnostic) {
+async function invokeWake(signal, env, fetchImpl, onDiagnostic) {
   function fail(reason, httpStatus, envelope) {
     if (onDiagnostic) {
       const detail = {reason};
@@ -78,10 +78,15 @@ async function invokeScoreWake(signal, env, fetchImpl, onDiagnostic) {
 
 export function createScoreWakeNotifier({env = process.env, fetchImpl = fetch} = {}) {
   if (env.R24_REPO_WAKE_ENABLED !== 'true') return undefined;
-  return () => invokeScoreWake('submission_saved', env, fetchImpl);
+  return () => invokeWake('submission_saved', env, fetchImpl);
+}
+
+export function createDraftWakeNotifier({env = process.env, fetchImpl = fetch} = {}) {
+  if (env.R24_REPO_WAKE_ENABLED !== 'true') return undefined;
+  return () => invokeWake('draft_requested', env, fetchImpl);
 }
 
 // For a directly invoked administrative check before submissions are enabled.
 export function checkScoreWakeConnection({env = process.env, fetchImpl = fetch, onDiagnostic} = {}) {
-  return invokeScoreWake('connection_check', env, fetchImpl, onDiagnostic);
+  return invokeWake('connection_check', env, fetchImpl, onDiagnostic);
 }

@@ -1,5 +1,11 @@
 # 练播房：模型通用项目上下文
 
+## 上海运营端 OpenAI 出题候选版（2026-11-30 北京时间）
+
+运营在文件预览中确认文字后，候选版将出题请求交给私库工作流，由它使用主播评分已有的 OpenAI 凭据调用 `gpt-6.1-terra`。上海保存临时任务供原运营查询。模型错误显示在草稿面板中。页面刷新后可查看同一任务，确认并发布作业仍由运营操作。[私库 PR #2](https://github.com/lijianjun004-star/tcl-r24-score-archive/pull/2) · [部署与恢复](experiments/r24-cloud-sync/cloudbase/OPEN-AI-ACCESS.md#7-github-异步出题候选)
+
+本地后端、云函数与出题回归 160 项通过。临时队列的 7 项数据库测试覆盖并发、权限和过期清理，私库工作流的 35 项测试通过。候选静态版本为 `.13-shared.4`。本段记录候选代码验证，上海生产版本与最近一次真实调用见下节。
+
 ## 上海运营端文件出题已上线（2026-11-30 北京时间）
 
 [PR #202](https://github.com/lijianjun004-star/tcl-v43-preview/pull/202) 已合并到 `feat/r24-shared-score-live`，部署提交为 `479237719a9c6122ad3275cd18447c8dd8d8bea0`。运营现在可到「发布作业 → AI 出题草稿」选择产品资料文件，在本机预览和修改正文后点「AI 一键出题」。[上海入口](https://unknown-roadrunner-d7cap6e21f517-1519058345.tcloudbaseapp.com/tcl-r24-cloud-sync-pilot/)

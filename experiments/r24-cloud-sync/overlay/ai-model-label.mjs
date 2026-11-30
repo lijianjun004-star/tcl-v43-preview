@@ -10,3 +10,10 @@ export function aiModelLabel(result) {
   }
   return '';
 }
+
+export function draftModelLabel(result) {
+  if (result?.source === 'openai_repository' && result.model === 'gpt-6.1-terra' && result.degraded === false) {
+    return 'OpenAI · ' + result.model;
+  }
+  return aiModelLabel(result);
+}

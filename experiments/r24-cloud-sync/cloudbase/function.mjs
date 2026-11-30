@@ -2,7 +2,7 @@ import cloudbase from '@cloudbase/node-sdk';
 import {createApi} from './portable/api.mjs';
 import {createAuthenticator} from './cloudbase-identity.mjs';
 import {createDatabaseAdapter} from './cloudbase-store.mjs';
-import {createScoreWakeNotifier} from './score-wake-client.mjs';
+import {createDraftWakeNotifier, createScoreWakeNotifier} from './score-wake-client.mjs';
 import {createWorkerRelay} from './worker-relay.mjs';
 import {createGatewayHandler} from './gateway.mjs';
 import {readFunctionConfig} from './function-config.mjs';
@@ -29,7 +29,7 @@ function createFunction(runtimeNamespace) {
       return modelApp.ai();
     }},
   });
-  const draftGeneration = createCloudBaseDraftGeneration({client, db, prefix});
+  const draftGeneration = createCloudBaseDraftGeneration({client, db, prefix, notifyDraft: createDraftWakeNotifier()});
   const evaluationGeneration = createCloudBaseEvaluationGeneration({client, db, prefix});
   const api = createApi({notifyRepositoryQueue: createScoreWakeNotifier(), authenticate, authenticateEvaluation: authenticateBoundDevice, directory, store, media, draftGeneration, evaluationGeneration, allowedOrigins, basePath: ''});
   const relay = createWorkerRelay({db, envId, prefix});

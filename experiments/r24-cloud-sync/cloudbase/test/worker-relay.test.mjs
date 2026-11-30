@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {generateKeyPair, exportJWK, SignJWT} from 'jose';
-import {createGitHubWorkerVerifier, oidcFailureReason} from '../worker-oidc.mjs';
+import {createGitHubDraftWorkerVerifier, createGitHubWorkerVerifier, oidcFailureReason} from '../worker-oidc.mjs';
 import {createWorkerRelay} from '../worker-relay.mjs';
 
 const envId = 'unknown-roadrunner-d7cap6e21f517';
@@ -70,6 +70,55 @@ test('browser API passes through and unauthorized worker requests never reach da
   assert.equal((await other(request('claim', {lease}), next)).status, 404);
 });
 
+test('draft worker binds each operation to its matching private RPC and validates dispatch and reply fields', async () => {
+  const draftId = '00000000-0000-4000-8000-000000000003';
+  const claim = {id: draftId, prompt: '用资料拟题。', count: 5};
+  const finish = {id: draftId, lease, questions: [{question: '几次预约？', answer: '预约一次。', keyPoints: ['次数']}],
+    model: 'gpt-6.1-terra', usage: {prompt_tokens: 10, completion_tokens: 20, total_tokens: 30}};
+  let value;
+  const calls = [];
+  const relay = createWorkerRelay({db: {async rpc(name, args) {
+    calls.push([name, args]);
+    return {data: [{value}]};
+  }}, prefix, envId, verifyToken: async token => token === 'score', verifyDraftToken: async token => token === 'draft'});
+  const call = (op, body, token = 'draft') => relay(request(op, body, {...credentials, authorization: 'Bearer ' + token}), next);
+  for (const [op, body, rpcResult, args] of [
+    ['claim', {lease}, null, {p_lease: lease}],
+    ['claim', {lease}, claim, {p_lease: lease}],
+    ['finish', finish, true, {p_id: draftId, p_lease: lease, p_questions: finish.questions, p_model: finish.model, p_usage: finish.usage}],
+    ['fail', {id: draftId, lease, code: 'DRAFT_MODEL_ERROR'}, false, {p_id: draftId, p_lease: lease, p_code: 'DRAFT_MODEL_ERROR'}],
+    ['fail', {id: draftId, lease, code: 'INVALID_AI_JSON'}, true, {p_id: draftId, p_lease: lease, p_code: 'INVALID_AI_JSON'}],
+  ]) {
+    value = rpcResult;
+    const response = await call('drafts/' + op, body);
+    assert.deepEqual([response.status, await response.json()], [200, {value: rpcResult}]);
+    assert.deepEqual(calls.at(-1), [prefix + '_draft_' + op, args]);
+  }
+  const beforeInvalid = calls.length;
+  assert.equal((await call('drafts/claim', {lease}, 'score')).status, 401);
+  assert.equal((await call('claim', {lease}, 'draft')).status, 401);
+  assert.equal((await call('drafts/start', {lease})).status, 404);
+  for (const [op, body] of [
+    ['claim', {lease: 'bad'}], ['claim', {lease, extra: true}], ['fail', {id: draftId, lease, code: 'DRAFT_UNKNOWN'}],
+    ['finish', {...finish, id}], ['finish', {...finish, model: 'hy3'}], ['finish', {...finish, questions: []}],
+    ['finish', {...finish, questions: Array(16).fill(finish.questions[0])}],
+    ['finish', {...finish, questions: [{...finish.questions[0], keyPoints: []}]}],
+    ['finish', {...finish, questions: [{...finish.questions[0], answer: 'x'.repeat(3001)}]}],
+    ['finish', {...finish, questions: [{...finish.questions[0], extra: true}]}],
+    ['finish', {...finish, usage: {...finish.usage, total_tokens: -1}}],
+    ['finish', {...finish, usage: {...finish.usage, diagnostics: 'private'}}],
+  ]) assert.equal((await call('drafts/' + op, body)).status, 400);
+  assert.equal(calls.length, beforeInvalid);
+  for (value of [{...claim, id}, {...claim, count: 16}, {...claim, prompt: '界'.repeat(45000)},
+    {...claim, extra: 'private'}, true]) {
+    const reply = await call('drafts/claim', {lease});
+    assert.equal(reply.status, 503);
+    assert.deepEqual(await reply.json(), {error: {code: 'QUEUE_UNAVAILABLE'}});
+  }
+  value = claim;
+  assert.equal((await call('drafts/finish', finish)).status, 503);
+});
+
 test('only GitHub signatures for the exact private production workflow on main authorize a worker', async () => {
   const key = await generateKeyPair('RS256');
   const jwk = {...await exportJWK(key.publicKey), kid: 'active', alg: 'RS256'};
@@ -94,6 +143,16 @@ test('only GitHub signatures for the exact private production workflow on main a
     .setProtectedHeader({alg: 'RS256', kid: 'active'}).sign(key.privateKey);
   assert.equal(await verifier(await sign()), true);
   assert.equal(await verifier(await sign({event_name: 'workflow_dispatch'})), true);
+  const verifyDraft = createGitHubDraftWorkerVerifier({fetchImpl: async () => Response.json({keys: [jwk]})});
+  const draftIdentity = {aud: 'r24-sh-draft-main-v1', workflow_ref: repository + '/.github/workflows/r24-private-draft.yml@' + ref};
+  assert.equal(await verifyDraft(await sign(draftIdentity)), true);
+  assert.equal(await verifyDraft(await sign({...draftIdentity, event_name: 'workflow_dispatch'})), true);
+  await assert.rejects(verifier(await sign(draftIdentity)));
+  for (const override of [{}, {aud: draftIdentity.aud}, {workflow_ref: draftIdentity.workflow_ref},
+    {...draftIdentity, aud: [draftIdentity.aud]}, {...draftIdentity, repository: 'a/different-repo'},
+    {...draftIdentity, repository_visibility: 'public'}, {...draftIdentity, repository_id: '1'},
+    {...draftIdentity, ref: 'refs/heads/feature'}, {...draftIdentity, job_workflow_ref: claims.workflow_ref},
+  ]) await assert.rejects(verifyDraft(await sign(override)));
   for (const override of [
     {repository: 'a/different-repo'}, {repository_id: '1'}, {repository_visibility: 'public'},
     {workflow_ref: 'canary'}, {workflow_sha: 'b'.repeat(40)}, {ref: 'refs/heads/feature'}, {run_attempt: '2'},

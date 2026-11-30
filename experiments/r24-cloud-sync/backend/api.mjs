@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { startDraftCall, finishDraftCall, generateAssignmentDraft } from './assignment-draft-service.mjs';
+import { startDraftCall, finishDraftCall, generateAssignmentDraft, completedRepositoryDraft } from './assignment-draft-service.mjs';
 import { isHunyuanModel } from './ai-gateway-client.mjs';
 import { validateEvaluationInput, validateEvaluationResult } from './evaluation-schema.mjs';
 import { buildAssignmentDraftPrompt } from '../overlay/assignment-drafts.mjs';
@@ -17,6 +17,7 @@ const MAX_PAGE_ROWS = 20;
 const MAX_DRAFT_BODY_BYTES = 128 * 1024;
 const MAX_DRAFT_QUESTIONS = 15;
 const DRAFT_FIELDS = ['material', 'boardId', 'platform', 'count'];
+const DRAFT_JOB_ID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/iu;
 export const MAX_AUDIO_BYTES = 512 * 1024;
 const HEX_SHA256 = /^[a-f0-9]{64}$/u;
 const audioTypes = new Map([
@@ -233,14 +234,49 @@ function boardFor(boards, boardId) {
   return board;
 }
 
+async function draftQueueCall(operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error?.code === 'AI_DRAFT_LIMIT') problem(429, error.code, '今天的一键出题次数已用完。');
+    if (error?.code === 'AI_DRAFT_REQUEST_CONFLICT') problem(409, error.code, '该请求编号已用于其他出题请求，请重新发起。');
+    problem(503, 'AI_DRAFT_QUEUE_UNAVAILABLE', '暂时无法连接出题队列，请稍后重试。');
+  }
+}
+
+async function assignmentDraftJob(rawId, principal, {draftGeneration}) {
+  operatorOnly(principal);
+  if (draftGeneration?.mode !== 'github_openai' || !draftGeneration.canGenerate(principal)) {
+    problem(403, 'AI_DRAFT_UNAVAILABLE', '当前账号未开通异步出题。');
+  }
+  const id = rawId.toLowerCase();
+  const job = DRAFT_JOB_ID.test(id) && await draftQueueCall(() => draftGeneration.jobs.read({id, actor: principal}));
+  if (!job) problem(404, 'AI_DRAFT_JOB_NOT_FOUND', '找不到可访问的出题任务。');
+  if (job.state === 'completed') {
+    try { return {body: completedRepositoryDraft(job)}; }
+    catch { problem(502, 'INVALID_AI_JSON', '生成结果未通过出题格式校验。'); }
+  }
+  if (job.state === 'failed') {
+    const code = ['INVALID_AI_JSON', 'DRAFT_MODEL_ERROR', 'AI_DRAFT_QUEUE_TIMEOUT', 'AI_DRAFT_RUN_TIMEOUT'].includes(job.code)
+      ? job.code : 'AI_DRAFT_FAILED';
+    return {body: {id, state: 'failed', code, requestId: id}};
+  }
+  return {body: {id, state: job.state}};
+}
+
 async function assignmentDraft(request, principal, { boards, draftGeneration, draftAudit }) {
   operatorOnly(principal);
   const available = draftGeneration?.canGenerate(principal) === true;
-  if (request.method === 'GET') return { body: { available } };
+  const repository = draftGeneration?.mode === 'github_openai';
+  if (request.method === 'GET') return {body: available && repository ? {available, mode: 'github_openai'} : {available}};
   if (!available) problem(403, 'AI_DRAFT_UNAVAILABLE', '当前账号未开通一键出题');
 
   const body = await readJson(request, MAX_DRAFT_BODY_BYTES);
-  if (Object.keys(body).length !== DRAFT_FIELDS.length || !DRAFT_FIELDS.every(field => Object.hasOwn(body, field))
+  if (repository && !Object.hasOwn(body, 'clientRequestId')) {
+    problem(409, 'DRAFT_CLIENT_UPDATE_REQUIRED', '请刷新页面后重新点击 AI 一键出题，以便查看生成进度和结果。');
+  }
+  if (Object.keys(body).length !== DRAFT_FIELDS.length + (repository ? 1 : 0) || !DRAFT_FIELDS.every(field => Object.hasOwn(body, field))
+      || (repository && (typeof body.clientRequestId !== 'string' || !DRAFT_JOB_ID.test(body.clientRequestId)))
       || !Number.isInteger(body.count) || body.count < 1 || body.count > MAX_DRAFT_QUESTIONS) {
     problem(422, 'AI_DRAFT_INPUT_INVALID', '请提供作业板块、平台和资料，并选择 1–15 道题');
   }
@@ -256,6 +292,13 @@ async function assignmentDraft(request, principal, { boards, draftGeneration, dr
     problem(422, 'AI_DRAFT_INPUT_INVALID', '出题资料格式无效或超过 20000 字，请整理后重试');
   }
 
+  if (repository) {
+    const id = body.clientRequestId.toLowerCase();
+    draftAudit.requestId = id;
+    draftAudit.source = 'openai_repository';
+    const job = await draftQueueCall(() => draftGeneration.jobs.enqueue({id, actor: principal, prompt, count}));
+    return {status: 202, body: {id, state: job.state, source: 'openai_repository'}};
+  }
   return generateAssignmentDraft({
     draftGeneration, principal, prompt, material, context: {category, platform, count}, audit: draftAudit,
   });
@@ -792,6 +835,8 @@ async function route(request, url, path, principal, dependencies) {
   if (path === '/assignments/draft' && (method === 'GET' || method === 'POST')) {
     return assignmentDraft(request, principal, dependencies);
   }
+  const draftJob = method === 'GET' && /^\/assignments\/draft\/jobs\/([^/]+)$/u.exec(path);
+  if (draftJob) return assignmentDraftJob(draftJob[1], principal, dependencies);
   const match = /^\/assignments\/([^/]+)\/(claim|progress|submissions|my-submissions)(?:\/([^/]+)\/audio)?$/u.exec(path);
   if (!match) return problem(404, 'ROUTE_NOT_FOUND', '找不到请求的接口');
   const [, rawId, action, rawSubmission] = match;

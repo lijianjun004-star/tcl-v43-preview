@@ -83,7 +83,8 @@ export function createAssignmentSync(settings, pageUrl = location.href) {
       if (!response.ok || !data) {
         const message = text(data?.error?.message) || text(data?.errorMessage) || `请求失败（HTTP ${response.status}）`;
         throw Object.assign(new Error(message), {
-          status: response.status, code: text(data?.errorCode || data?.error?.code),
+          status: response.status,
+          code: response.ok ? 'CLIENT_RESPONSE_UNREADABLE' : text(data?.errorCode || data?.error?.code),
           requestId: text(data?.requestId), retryCount: data?.retryCount,
           registeredRole: roles.has(data?.registeredRole) ? data.registeredRole : null,
         });
@@ -243,23 +244,26 @@ export function createAssignmentSync(settings, pageUrl = location.href) {
       try {
         const result = await get('/assignments/draft');
         if (typeof result.available !== 'boolean') throw new Error('出题服务状态未确认');
-        return result.available;
+        return result.mode === 'github_openai' ? {available: result.available, mode: result.mode} : result.available;
       } catch (error) {
         if (error.status === 404) return false;
         throw error;
       }
     },
-    async generateDraft({ material, boardId, platform, count }) {
+    async generateDraft({ material, boardId, platform, count, clientRequestId }) {
       if (principal?.role !== 'operator') throw new Error('请先进入直播运营工作台');
+      const body = {material, boardId, platform, count};
+      if (clientRequestId) return get('/assignments/draft', 'POST', {...body, clientRequestId});
       if (draftGenerationInFlight) throw new Error('已有出题请求正在处理，请稍后重试');
       draftGenerationInFlight = true;
       try {
         // Allow the server's bounded retry and the 90-second function deadline to finish.
-        return await get('/assignments/draft', 'POST', { material, boardId, platform, count }, 95_000);
+        return await get('/assignments/draft', 'POST', body, 95_000);
       } finally {
         draftGenerationInFlight = false;
       }
     },
+    getDraftJob: id => get('/assignments/draft/jobs/' + encodeURIComponent(id)),
     listAssignments: () => list('/assignments', 'assignments'),
     publish: assignment => get('/assignments', 'POST', { assignment, recipientIds: [] }),
     evaluate: snapshot => get('/assignments/evaluate', 'POST', {snapshot}, 95_000),
