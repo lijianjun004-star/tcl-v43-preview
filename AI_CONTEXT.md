@@ -1,10 +1,14 @@
 # 练播房：模型通用项目上下文
 
-## 上海运营端 OpenAI 出题候选版（2026-11-30 北京时间）
+## 上海运营端 OpenAI 文件出题上线（2026-11-30 北京时间）
 
-运营在文件预览中确认文字后，候选版将出题请求交给私库工作流，由它使用主播评分已有的 OpenAI 凭据调用 `gpt-6.1-terra`。上海保存临时任务供原运营查询。模型错误显示在草稿面板中。页面刷新后可查看同一任务，确认并发布作业仍由运营操作。[私库 PR #2](https://github.com/lijianjun004-star/tcl-r24-score-archive/pull/2) · [部署与恢复](experiments/r24-cloud-sync/cloudbase/OPEN-AI-ACCESS.md#7-github-异步出题候选)
+上海试点使用 `.13-shared.4`。运营上传文件、在本机核对文字后，可在「发布作业 → AI 出题草稿」用 OpenAI `gpt-6.1-terra` 生成可编辑的题目。私库工作流复用主播评分的 OpenAI 凭据，上海主函数按任务编号向原运营提供进度与结果。[上海入口](https://unknown-roadrunner-d7cap6e21f517-1519058345.tcloudbaseapp.com/tcl-r24-cloud-sync-pilot/) · [上海部署提交](https://github.com/lijianjun004-star/tcl-v43-preview/commit/993baf8c9201ae3d976b21571909c85458bc600f) · [私库工作流提交](https://github.com/lijianjun004-star/tcl-r24-score-archive/commit/a6b4aa0f342d5714714342e59393df5c256e609d)
 
-本地后端、云函数与出题回归 160 项通过。临时队列的 7 项数据库测试覆盖并发、权限和过期清理，私库工作流的 35 项测试通过。候选静态版本为 `.13-shared.4`。本段记录候选代码验证，上海生产版本与最近一次真实调用见下节。
+公网清单 SHA-256 为 `f683705b50bd78601b24af0026f3e950ea1995a8a56d425a7e965f9f1ba716f6`。清单 41 项和普通入口、带版本地址共 19 项均核验通过。试点仅更新 5 个文件及清单，托管其余 135 项和两处 QA3 清单均与发布前一致。上海新队列表启用行级安全，6 个接口仅授权给服务角色，9 个函数体与测试提交逐一核对。
+
+上海主函数和唤醒函数均为 Active。主函数新增出题专用开关 `TCL_R24_DRAFT_PROVIDER=github_openai`，其原有 17 项和唤醒函数 8 项配置均已回读核对。主函数有 6,211 个文件，安装器重建隐藏 npm 锁文件时更新了 21 项许可证元数据，运行依赖与预期一致。匿名访问 `GET /me` 返回 401。静态更新前，后端与出题回归 160 项、浏览器与草稿模块 34 项、专用数据库测试 7 项、私库测试 35 项通过。[部署与恢复](experiments/r24-cloud-sync/cloudbase/OPEN-AI-ACCESS.md#7-github-异步出题)
+
+北京时间 08:41，合成运营在上海公开入口上传中文 PDF，把 4999 元改成 3999 元后点击一次「AI 一键出题」。私库工作流由上海 GitHub App 自动唤醒并在第一次运行中报告完成 1 项、失败 0 项。页面收到 3 道不同的题和 4 个评分点，与回执逐项一致，采用了修改后的价格、提前一天预约和清洁布说明。模型回执为 `openai_repository / gpt-6.1-terra`，输入 467 tokens，输出 203 tokens。完整浏览器验收耗时 47 秒，测试作业发布和交卷均为 0。上海任务回读确认完成并已清除原始提示。任务编号 `8f36bb73-f48b-4e7c-b7a3-560d4554fca3`。[私库运行记录](https://github.com/lijianjun004-star/tcl-r24-score-archive/actions/runs/46330421302)
 
 ## 上海运营端文件出题已上线（2026-11-30 北京时间）
 
