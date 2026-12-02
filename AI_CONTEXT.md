@@ -1,5 +1,11 @@
 # 练播房：模型通用项目上下文
 
+## 上海运营上传标准 Excel 模板候选版（2026-12-02）
+
+运营在「导入训练资料」和「发布作业 → 导入已有题目的 Excel」的选文件处均可下载标准六列 XLSX。模板包含两条虚构的电视练播示例。文件共 3716 字节，SHA-256 为 `8df47d674e8511d883e85ed673c9df8cd84d615b0dbd7f34c84980b7e14da0c4`。[模板下载](https://raw.githubusercontent.com/lijianjun004-star/tcl-v43-preview/49ba9070967f6abd959132025013b55f6f706174/experiments/r24-cloud-sync/templates/assignment-template.xlsx) · [PR #204](https://github.com/lijianjun004-star/tcl-v43-preview/pull/204)
+
+本地候选 `.13-shared.5` 在 375px、390px、1440px 的 Chromium 完成实际下载和两个上传入口的预览，均识别 2 题、每题 3 个评分要点。浏览器与草稿回归 35/35。上海公网只读核对为 `.13-shared.4`，正式部署和实体手机验证待执行。历史 Pages 包保护通过，main 专用 PR 路径门禁拒绝此试点源码差异。[文件、指纹、验证命令和异常记录](experiments/r24-cloud-sync/evidence/template-download/README.md)
+
 ## 上海运营端 OpenAI 文件出题上线（2026-11-30 北京时间）
 
 上海试点使用 `.13-shared.4`。运营上传文件、在本机核对文字后，可在「发布作业 → AI 出题草稿」用 OpenAI `gpt-6.1-terra` 生成可编辑的题目。私库工作流复用主播评分的 OpenAI 凭据，上海主函数按任务编号向原运营提供进度与结果。[上海入口](https://unknown-roadrunner-d7cap6e21f517-1519058345.tcloudbaseapp.com/tcl-r24-cloud-sync-pilot/) · [上海部署提交](https://github.com/lijianjun004-star/tcl-v43-preview/commit/993baf8c9201ae3d976b21571909c85458bc600f) · [私库工作流提交](https://github.com/lijianjun004-star/tcl-r24-score-archive/commit/a6b4aa0f342d5714714342e59393df5c256e609d)
