@@ -79,3 +79,22 @@
 .draft-manual > summary::before { content: '+'; display: inline-block; width: 1.3em; }
 .draft-manual[open] > summary::before { content: '−'; }
 #assignmentDraftPanel + .field { margin-top: 16px; }
+
+.standard-import-template {
+  display: grid;
+  gap: 6px;
+  margin-block: 8px;
+  min-width: 0;
+}
+.standard-import-template a {
+  justify-self: start;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  white-space: normal;
+  text-decoration: none;
+}
+.upload-drop .standard-import-template a { justify-self: center; }
+.standard-import-template small { line-height: 1.5; }
