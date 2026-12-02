@@ -236,6 +236,119 @@ async function checkFinalActionSpacing(page) {
   assert.equal(overlaps, false, 'Final controls overlap: ' + JSON.stringify({next, mic}));
 }
 
+test('standard assignment template downloads and previews locally at mobile and desktop widths', {timeout: 90_000}, async t => {
+  const {newPage, server, excel} = await browserFixture(t);
+  const filename = 'TCL练播房-R24标准导入模板.xlsx';
+  const linkName = '下载标准导入模板（.xlsx）';
+  const assetPath = '/sync/templates/assignment-template.xlsx';
+  const expected = await readFile(new URL('../templates/assignment-template.xlsx', import.meta.url));
+  const guest = await newPage();
+  await guest.page.locator('#syncLoginForm').waitFor();
+  assert.equal(await guest.page.getByRole('link', {name:linkName, includeHidden:true}).count(), 0);
+  await signIn(guest.page, anchor);
+  assert.equal(await guest.page.locator('button[data-page="import"]').isHidden(), true);
+  assert.equal(await guest.page.getByRole('link', {name:linkName, includeHidden:true}).count(), 0);
+  await guest.context.close();
+
+  for (const width of [375, 390, 1440]) {
+    const {page, context, errors} = await newPage('/sync/', width);
+    await autoEnter(page, 'operator', '模板验收运营' + width);
+    if (await page.locator('#menuBtn').isVisible()) await page.locator('#menuBtn').click();
+    const extra = page.locator('#navExtras');
+    if (!await extra.evaluate(el => el.open)) await extra.locator('summary').click();
+    await page.locator('button[data-page="import"]').click();
+    const input = page.locator('#fileInput');
+    await page.evaluate(() => {
+      window.templateTestSubmits = 0;
+      document.addEventListener('submit', () => window.templateTestSubmits++, true);
+    });
+    const requests = [], warnings = [];
+    page.on('request', req => requests.push({url:req.url(), method:req.method()}));
+    page.on('console', msg => { if (msg.type() === 'warning') warnings.push(msg.text()); });
+    const downloaded = join(dirname(excel), filename);
+    await downloadTemplate(input);
+
+    await input.setInputFiles(downloaded);
+    await page.locator('#parseFile').click();
+    await page.locator('#importSummary').filter({hasText:'待审核 2，缺话术 0，重复 0，冲突 0，疑似隐私 0'}).waitFor();
+    assert.equal(await page.locator('#importTable tbody tr').count(), 2);
+    const result = await input.evaluate(async el => {
+      const {parseDocumentFile} = await import(new URL('./lib/parser.js', document.baseURI));
+      const {extractQA} = await import(new URL('./lib/qa-import.js', document.baseURI));
+      const {validateExcelQuestions, assertExcelOneRowPerQuestion, assertExcelExtractionComplete} =
+        await import(new URL('./assignment-excel.mjs', document.baseURI));
+      const book = await parseDocumentFile(el.files[0], {assignmentExcel: true});
+      const count = assertExcelOneRowPerQuestion(book);
+      const questions = validateExcelQuestions(assertExcelExtractionComplete(count, extractQA(book)),
+        {category:'TCL 电视', platform:'京东'});
+      return {cells:book.blocks[0].rows.map(row => row.cells), questions};
+    });
+    const [headers, ...data] = result.cells;
+    assert.deepEqual(headers, ['题目','参考话术','评分要点','型号','品类','平台']);
+    assert.equal(data.length, 2);
+    for (const [i, [question, answer, points, model, category, platform]] of data.entries()) {
+      const item = result.questions[i];
+      assert.deepEqual([item.question, item.answer, item.keyPoints, item.model, item.category, item.platform],
+        [question, answer, points.split('；'), model, category, platform]);
+      assert.equal(item.keyPoints.length, 3);
+      const preview = page.locator('#importTable tbody tr').nth(i);
+      assert.equal(await preview.getByText(question, {exact:true}).count(), 1);
+      assert.equal(await preview.getByText(answer, {exact:true}).count(), 1);
+    }
+    assert.equal(requests.filter(req => new URL(req.url).pathname.startsWith('/api/')).length, 0);
+    if (await page.locator('#menuBtn').isVisible()) await page.locator('#menuBtn').click();
+    await page.locator('button[data-page="home"]').click();
+    await page.locator('[data-ops-tab="publish"]').click();
+    await page.locator('#assignmentBoard').selectOption('01');
+    await page.locator('#assignmentPlatform').selectOption('京东');
+    const assignmentInput = page.locator('#assignmentExcelFile');
+    const beforeAssignment = requests.length;
+    await downloadTemplate(assignmentInput);
+    await assignmentInput.setInputFiles(downloaded);
+    await page.locator('#assignmentExcelPreviewBtn').click();
+    const strictPreview = page.locator('#assignmentExcelPreview');
+    await strictPreview.filter({hasText:'已解析 2 道专属作业题目'}).waitFor();
+    for (const item of result.questions) {
+      const preview = strictPreview.locator('p').filter({hasText:item.question});
+      assert.ok((await preview.innerText()).includes(item.answer));
+      assert.ok((await preview.innerText()).includes(item.keyPoints.join('；')));
+    }
+    assert.equal(await page.evaluate(() => window.templateTestSubmits), 0);
+    assert.deepEqual(requests.filter(req => !req.url.startsWith(server.origin + '/') ||
+      !['GET','HEAD'].includes(req.method)), []);
+    assert.deepEqual(requests.slice(beforeAssignment).filter(req => new URL(req.url).pathname.startsWith('/api/')), []);
+    assert.deepEqual(warnings, []);
+    assert.deepEqual(errors, []);
+    t.diagnostic(`width=${width}, downloaded=${expected.length} bytes, materialPreview=2, assignmentPreview=2, points=3+3, submits=0, API calls=0, external requests=0, warnings=0`);
+    await context.close();
+
+    async function downloadTemplate(input) {
+      const link = page.getByRole('link', {name:linkName, exact:true});
+      await link.scrollIntoViewIfNeeded();
+      const box = await link.boundingBox();
+      const upload = await input.boundingBox();
+      assert.ok(box && upload && box.x >= 0 && box.x + box.width <= width + 1);
+      assert.ok(box.y + box.height <= upload.y + 1 || upload.y + upload.height <= box.y + 1 ||
+        box.x + box.width <= upload.x + 1 || upload.x + upload.width <= box.x + 1);
+      const fitsLabel = await link.evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const label = range.getBoundingClientRect(), control = el.getBoundingClientRect();
+        return label.left >= control.left - 1 && label.right <= control.right + 1 &&
+          label.top >= control.top - 1 && label.bottom <= control.bottom + 1;
+      });
+      assert.ok(fitsLabel, 'The entire download label fits its control');
+      const beforeDownload = server.requests.length;
+      const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
+      assert.equal(download.suggestedFilename(), filename);
+      assert.equal(download.url(), server.origin + assetPath);
+      await download.saveAs(downloaded);
+      assert.deepEqual(await readFile(downloaded), expected);
+      assert.deepEqual(server.requests.slice(beforeDownload), [{path:assetPath, method:'GET'}]);
+    }
+  }
+});
+
 test('two independent browsers: publish a real XLSX, claim, submit, operator reads exact answers', { timeout: 90_000 }, async t => {
   const { server, excel, newPage } = await browserFixture(t);
   const ops = await newPage();
@@ -1079,7 +1192,7 @@ test('a new browser requires a valid code and a different role on a bound browse
 test('login validates the 28-character R24 format and normalizes real clipboard paste', { timeout: 45_000 }, async t => {
   const { server, newPage } = await browserFixture(t);
   const { page, context, errors } = await newPage();
-  const shortVersion = 'R24-20261124.13-shared.4';
+  const shortVersion = 'R24-20261124.13-shared.5';
   const mode = page.locator('#modeText');
   const field = page.locator('#syncActivationCode');
   const submit = page.locator('#syncLoginForm button[type="submit"]');

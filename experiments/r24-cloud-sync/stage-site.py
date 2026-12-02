@@ -10,9 +10,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 BASE_PIN = "ce897151ee99aeed5b9b946c27119b3a6b9f74ab372903b147b68a7a0e2556e1"
-VERSION = "r24-paraformer-excel-cloud-sync-v2-20261124.13-shared.4"
-SHORT_VERSION = "R24-20261124.13-shared.4"
-ASSET_REVISION = "r24-sync-v2-20261124.13-shared.4"
+VERSION = "r24-paraformer-excel-cloud-sync-v2-20261124.13-shared.5"
+SHORT_VERSION = "R24-20261124.13-shared.5"
+ASSET_REVISION = "r24-sync-v2-20261124.13-shared.5"
 
 
 def digest(path):
@@ -127,6 +127,9 @@ def main():
     for name in ("app.js", "assignment-sync.mjs", "assignment-drafts.mjs", "assignment-draft-panel.mjs",
                  "assignment-evaluation.mjs", "assignment-evaluation.css", "ai-model-label.mjs"):
         shutil.copyfile(overlay / name, target / name)
+    template = Path("templates/assignment-template.xlsx")
+    (target / template.parent).mkdir()
+    shutil.copyfile(overlay.parent / template, target / template)
     update_document_parser(target / "lib/parser.js")
     update_pdf_text_layout(target / "lib/pdf.js", overlay / "pdf-text-layout.mjs")
     shutil.copyfile(overlay.parent / "backend/vendor/assignment-excel.mjs", target / "assignment-excel.mjs")
