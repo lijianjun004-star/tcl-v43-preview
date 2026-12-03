@@ -1,5 +1,13 @@
 # 练播房：模型通用项目上下文
 
+## 上海运营端标准 Excel 模板已上线（2026-12-03 北京时间）
+
+上海试点已发布 `.13-shared.5`。直播运营可在「导入训练资料 → 上传问答文件」或「发布作业 → 导入已有题目的 Excel」下载同一份六列模板。从上海正式入口下载的文件为 3716 字节，包含两道示例题，每题三个评分要点。[上海入口](https://unknown-roadrunner-d7cap6e21f517-1519058345.tcloudbaseapp.com/tcl-r24-cloud-sync-pilot/) · [下载标准模板](https://unknown-roadrunner-d7cap6e21f517-1519058345.tcloudbaseapp.com/tcl-r24-cloud-sync-pilot/templates/assignment-template.xlsx) · [PR #204 部署提交](https://github.com/lijianjun004-star/tcl-v43-preview/commit/3a5eb491df315dd14e56ee9c67949b5bfc5fdf5d)
+
+公网清单 SHA-256 为 `153b8c4b32c7629f7be41dec23dacecab335332a8a4cf91911634448afed54d5`，42 项静态资源逐项校验通过。托管清单显示本次新增模板，更新 CSS、应用脚本、首页及清单。其余 137 个托管对象和两处 QA3 清单与发布前一致，匿名访问上海主函数 `GET /me` 返回 HTTP 401。[线上清单](https://unknown-roadrunner-d7cap6e21f517-1519058345.tcloudbaseapp.com/tcl-r24-cloud-sync-pilot/static-manifest.json)
+
+在 390px 宽的 Chromium 中加载上海正式页面资源，以隔离的模拟运营身份分别点击两个入口的下载按钮并回传下载文件。两个预览都识别出 2 道题，每题 3 个评分要点，远程业务写请求为零。
+
 ## 上海运营上传标准 Excel 模板候选版（2026-12-02）
 
 运营在「导入训练资料」和「发布作业 → 导入已有题目的 Excel」的选文件处均可下载标准六列 XLSX。模板包含两条虚构的电视练播示例。文件共 3716 字节，SHA-256 为 `8df47d674e8511d883e85ed673c9df8cd84d615b0dbd7f34c84980b7e14da0c4`。[模板下载](https://raw.githubusercontent.com/lijianjun004-star/tcl-v43-preview/49ba9070967f6abd959132025013b55f6f706174/experiments/r24-cloud-sync/templates/assignment-template.xlsx) · [PR #204](https://github.com/lijianjun004-star/tcl-v43-preview/pull/204)
