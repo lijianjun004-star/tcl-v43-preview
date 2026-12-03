@@ -35,6 +35,16 @@ TCL_TEST_SITE_DIR=/path/to/staged-site TCL_EVAL_SCREENSHOTS=/path/to/screenshots
 
 复验双端流程时先对照逐题评选与本人作答，再核对运营回看的是同一次提交。Chromium 在 375px 和 390px 校验网关记录，在 393px 校验混元记录。三个宽度均检查开播前及直播中的关闭按钮、横向滚动和浏览器异常。混元用例还核对额度用完的提示、草稿确认和双方看到的模型名称。HTTP 回环用例通过打包所用的网关服务端实现处理两类请求，上游使用测试替身。
 
+## 标准模板评分要点
+
+表头恰为「评分要点」的列只按中文分号、英文分号和换行拆分，单条要点内的顿号和逗号保持原样。其他要点表头和 JSON 沿用 QA3 规则。`stage-site.py` 在构建时修补 QA3 的 `lib/qa-import.js`；原文件与固定内容不一致时会停止构建。在仓库根目录运行以下命令，需要 Node.js 22+。测试读取仓库内固定的 QA3 包，比较修补前后的拆分结果。
+
+```sh
+python3 -B experiments/r24-cloud-sync/tests/test_qa_import_points.py -v
+```
+
+`browser.test.mjs` 的「standard template keeps 、 and ，」用例在 390px 下用含顿号、逗号的模板走两个入口。「导入训练资料」保存后，回读 IndexedDB 中的要点；「发布作业」只核对预览，不发布，并确认没有写请求。
+
 ## 仓库异步评分的静态门禁
 
 在仓库根目录运行自测，再扫描准备发布的 Git 提交。准备提交时也可用 `--cached` 核对已暂存的 Git 树。

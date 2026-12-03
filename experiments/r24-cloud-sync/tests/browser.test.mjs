@@ -349,6 +349,91 @@ test('standard assignment template downloads and previews locally at mobile and 
   }
 });
 
+test('standard template keeps 、 and ， inside one key point in both upload entries', {timeout: 90_000}, async t => {
+  const {newPage, server, excel} = await browserFixture(t);
+  // Operators separate points with ； only; enumeration marks and commas belong to a point.
+  const expected = [
+    ['测量柜面宽度、深度', '对照底座尺寸，确认支脚放稳'],
+    ['检查沙发缝、茶几旁等常用位置', '询问上次使用的人'],
+  ];
+  const workbook = join(dirname(excel), '要点含顿号逗号.xlsx');
+  await promisify(execFile)('python3', ['-c', `
+import sys
+from zipfile import ZipFile
+source, target, cells = sys.argv[1], sys.argv[2], sys.argv[3:]
+with ZipFile(source) as book, ZipFile(target, 'w') as out:
+    for info in book.infolist():
+        data = book.read(info)
+        if info.filename == 'xl/worksheets/sheet1.xml':
+            text = data.decode('utf-8')
+            for old, new in zip(cells[::2], cells[1::2]):
+                assert text.count(old) == 1, old
+                text = text.replace(old, new)
+            data = text.encode('utf-8')
+        out.writestr(info, data)
+`, new URL('../templates/assignment-template.xlsx', import.meta.url).pathname, workbook,
+    '测量柜面宽度和深度；对照底座尺寸；确认支脚放稳', expected[0].join('；'),
+    '检查常用位置；询问上次使用的人；按说明书找机身电源键', expected[1].join('；')]);
+
+  const {page, context, errors} = await newPage('/sync/', 390);
+  await autoEnter(page, 'operator', '要点验收运营');
+  const requests = [];
+  page.on('request', req => requests.push({url:req.url(), method:req.method()}));
+  if (await page.locator('#menuBtn').isVisible()) await page.locator('#menuBtn').click();
+  const extra = page.locator('#navExtras');
+  if (!await extra.evaluate(el => el.open)) await extra.locator('summary').click();
+  await page.locator('button[data-page="import"]').click();
+  await page.locator('#fileInput').setInputFiles(workbook);
+  await page.locator('#parseFile').click();
+  await page.locator('#importSummary').filter({hasText:'识别 2 条。待审核 2，缺话术 0'}).waitFor();
+  await page.locator('#saveImport').click();
+  await page.waitForFunction(() => document.body.dataset.page === 'review');
+  const saved = await page.evaluate(async () => {
+    const rows = [];
+    for (const {name} of await indexedDB.databases()) {
+      const db = await new Promise((done, fail) => {
+        const request = indexedDB.open(name);
+        request.onsuccess = () => done(request.result);
+        request.onerror = () => fail(request.error);
+      });
+      if (db.objectStoreNames.contains('items')) {
+        rows.push(...await new Promise((done, fail) => {
+          const request = db.transaction('items').objectStore('items').getAll();
+          request.onsuccess = () => done(request.result);
+          request.onerror = () => fail(request.error);
+        }));
+      }
+      db.close();
+    }
+    return rows.filter(row => row.kind === 'uploaded')
+      .map(row => ({question: row.question, keyPoints: row.keyPoints, status: row.status, review: row.reviewStatus}));
+  });
+  assert.deepEqual(saved.map(row => row.keyPoints).sort(), [...expected].sort());
+  assert.ok(saved.every(row => row.status === 'draft' && row.review === 'needs_review'));
+  assert.deepEqual(requests.filter(req => new URL(req.url).pathname.startsWith('/api/')), []);
+
+  if (await page.locator('#menuBtn').isVisible()) await page.locator('#menuBtn').click();
+  await page.locator('button[data-page="home"]').click();
+  await page.locator('[data-ops-tab="publish"]').click();
+  await page.locator('#assignmentBoard').selectOption('01');
+  await page.locator('#assignmentPlatform').selectOption('京东');
+  const beforePreview = requests.length;
+  await page.locator('#assignmentExcelFile').setInputFiles(workbook);
+  await page.locator('#assignmentExcelPreviewBtn').click();
+  const preview = page.locator('#assignmentExcelPreview');
+  await preview.filter({hasText:'已解析 2 道专属作业题目'}).waitFor();
+  const text = await preview.innerText();
+  for (const points of expected) assert.ok(text.includes('评分要点：' + points.join('；')), points.join('；'));
+  assert.ok(!text.includes('测量柜面宽度；深度'));
+
+  assert.deepEqual(requests.slice(beforePreview).filter(req => new URL(req.url).pathname.startsWith('/api/')), []);
+  assert.deepEqual(requests.filter(req => !req.url.startsWith(server.origin + '/') ||
+    !['GET','HEAD'].includes(req.method)), []);
+  assert.deepEqual(errors, []);
+  t.diagnostic(`saved=${saved.length}, points=${saved.map(row => row.keyPoints.length).join('+')}, writes=0, external=0`);
+  await context.close();
+});
+
 test('two independent browsers: publish a real XLSX, claim, submit, operator reads exact answers', { timeout: 90_000 }, async t => {
   const { server, excel, newPage } = await browserFixture(t);
   const ops = await newPage();
@@ -1192,7 +1277,7 @@ test('a new browser requires a valid code and a different role on a bound browse
 test('login validates the 28-character R24 format and normalizes real clipboard paste', { timeout: 45_000 }, async t => {
   const { server, newPage } = await browserFixture(t);
   const { page, context, errors } = await newPage();
-  const shortVersion = 'R24-20261124.13-shared.5';
+  const shortVersion = 'R24-20261124.13-shared.6';
   const mode = page.locator('#modeText');
   const field = page.locator('#syncActivationCode');
   const submit = page.locator('#syncLoginForm button[type="submit"]');

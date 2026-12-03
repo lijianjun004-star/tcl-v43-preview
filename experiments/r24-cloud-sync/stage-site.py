@@ -10,14 +10,34 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 BASE_PIN = "ce897151ee99aeed5b9b946c27119b3a6b9f74ab372903b147b68a7a0e2556e1"
-VERSION = "r24-paraformer-excel-cloud-sync-v2-20261124.13-shared.5"
-SHORT_VERSION = "R24-20261124.13-shared.5"
-ASSET_REVISION = "r24-sync-v2-20261124.13-shared.5"
+VERSION = "r24-paraformer-excel-cloud-sync-v2-20261124.13-shared.6"
+SHORT_VERSION = "R24-20261124.13-shared.6"
+ASSET_REVISION = "r24-sync-v2-20261124.13-shared.6"
+STANDARD_POINTS_HEADER = "评分要点"
 
 
 def digest(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def update_qa_import(qa_import_path):
+    # The standard template's 评分要点 column is separated by semicolons only, so a
+    # single point may contain 、 or ，. Other headers and JSON keep QA3's splitting.
+    source = qa_import_path.read_text(encoding="utf-8")
+    replacements = (
+        (r"const keyPoints=point?String(point).split(/[、；;,，\n]+/).map(value=>value.trim()).filter(Boolean):[];",
+         r"const keyPoints=Array.isArray(point)?point.map(value=>String(value??'').trim()).filter(Boolean):"
+         r"point?String(point).split(/[、；;,，\n]+/).map(value=>value.trim()).filter(Boolean):[];"),
+        ("add(c[qi],c[ai],pi>=0?c[pi]:'',rr[i].locator,3,",
+         "add(c[qi],c[ai],pi>=0?(hdr[pi]==='" + STANDARD_POINTS_HEADER +
+         r"'?String(c[pi]??'').split(/[；;\n]+/):c[pi]):'',rr[i].locator,3,"),
+    )
+    for before, after in replacements:
+        if source.count(before) != 1:
+            raise ValueError("QA3 question importer no longer matches the standard template overlay")
+        source = source.replace(before, after, 1)
+    qa_import_path.write_text(source, encoding="utf-8")
 
 
 def update_document_parser(parser_path):
@@ -131,6 +151,7 @@ def main():
     (target / template.parent).mkdir()
     shutil.copyfile(overlay.parent / template, target / template)
     update_document_parser(target / "lib/parser.js")
+    update_qa_import(target / "lib/qa-import.js")
     update_pdf_text_layout(target / "lib/pdf.js", overlay / "pdf-text-layout.mjs")
     shutil.copyfile(overlay.parent / "backend/vendor/assignment-excel.mjs", target / "assignment-excel.mjs")
     if args.api_base:
