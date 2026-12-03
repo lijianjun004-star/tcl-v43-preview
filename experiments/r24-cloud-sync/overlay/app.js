@@ -4,7 +4,7 @@ import { toSimplified } from './asr-normalize.mjs';
 import { createLocalWhisper } from './whisper-bridge.mjs';
 import { createLocalParaformer } from './paraformer-bridge.mjs';
 import { parseDocumentFile } from './lib/parser.js?v=r24-sync-v2-20261124.13-shared.3';
-import { extractQA, detectReviewConflicts } from './lib/qa-import.js';
+import { extractQA, detectReviewConflicts } from './lib/qa-import.js?v=r24-sync-v2-20261124.13-shared.6';
 import { assignmentDraftPanelHtml, bindAssignmentDraftPanel } from './assignment-draft-panel.mjs?v=r24-sync-v2-20261124.13-shared.4';
 import {validateExcelQuestions,assertExcelOneRowPerQuestion,makeAssignment,isAssigned,questionsForAssignment,toExchangePackage,verifyAssignment,toReceipt,verifyReceipt,verifyAssignmentSnapshot,assertExcelExtractionComplete,isReceiptLate} from './assignment-excel.mjs';
 
