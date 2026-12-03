@@ -4,6 +4,17 @@
 
 这是本仓库唯一的模型通用交接入口。AGENTS.md、GEMINI.md、CLAUDE.md与START_HERE.md只指向本文件，不分别维护业务状态。开始或续接任务先读本文件，再核对仓库当前main、PR、Actions和线上页面；实时证据优先于历史快照。
 
+## R24 `.13-shared.5` 标准模板导入：Claude 独立复验（2026-12-03 北京时间）
+
+Claude 云端会话按复验包 `R24-shared5-Gemini-review.zip`（SHA-256 `00561ea143a6c14ed39efed66387575091551689ed41e16d60b5289c85b79f37`）执行。上海公网版本为 `R24-20261124.13-shared.5`。发布提交 `3a5eb491df315dd14e56ee9c67949b5bfc5fdf5d` 是 [PR #204](https://github.com/lijianjun004-star/tcl-v43-preview/pull/204) 合入 `feat/r24-shared-score-live` 的结果，不在 main。
+
+- **静态核对**：包内 6 个源码文件与上海线上逐字节一致；`app.js` 与该提交的 `experiments/r24-cloud-sync/overlay/app.js` 一致。模板 SHA `8df47d67…0c4` 与回读记录及线上 `templates/assignment-template.xlsx` 一致。模板 2 题的题目、参考话术和评分要点与回读记录逐字一致。
+- **浏览器重跑，12:29–12:31**：Playwright Chromium，390×844 视口。正式前端资源只走 GET；使用模拟运营身份，`/me` 与 `/assignments` 在浏览器内本地应答，未发往真实接口。外发非 GET 请求 0 次，页面异常 0 次。「导入训练资料」：仅预览新增 0 条，保存后 2 条，刷新后 2 条，状态均为 `draft`/`needs_review`，与复验包一致。「发布作业」Excel 预览逐题列出评分要点，未点发布。唯一的 404 是腾讯云「风险提醒」提示页。
+- **P2，评分要点被拆分**：模板提示写「评分要点用中文分号“；”分隔」，但 `lib/qa-import.js` 第 81 行同时按 `、，,;` 和换行拆分。边界模板中「测量柜面宽度、深度；对照底座尺寸，确认支脚放稳」存为 4 条，另一题写 2 条存为 3 条，两个入口都如此。「发布作业」预览用「；」重新连接显示，不易察觉。AI 批量出题不受影响，因为 `batch-formats.mjs` 已拒绝单条要点含这些符号。建议标准模板的「评分要点」列只按 `；`、`;` 和换行拆分；至少在提示中写明，并在导入时警告。
+- **P3**：「导入训练资料」的预览表和审核页都不显示评分要点（6 条均不可见），运营点「本机模拟发布」前看不到要点。审核页直接显示英文状态码 `needs_review`。
+- **NOT RUN**：真实后台写入与发布作业、实体手机与微信、中国大陆网络、CSV/TSV/JSON 导入。
+- 本轮未写入共享数据、未部署、未改代码。证据包 `R24-shared5-Claude-rerun-evidence.zip`（SHA-256 `4601edb1516d9be5e9e87eb7a0490a318ab47f28dfdc8aea152521fc5e7dffee`）已在会话中交给用户，未入库。
+
 ## R24 运营离线批量出题（2026-11-26）
 独立手动工作流生成 XLSX、TSV、JSON 与哈希用量清单；运营下载后在上海试点预览并审核。密钥只交给真实模型步骤。合成模式及模拟异常回归覆盖 50 题往返、重试、空答案与凭证保护。真实运行请以 Actions 记录为准。[使用说明](experiments/r24-cloud-sync/README.md)
 
